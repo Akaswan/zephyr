@@ -75,13 +75,6 @@ ColumnLayout {
             onSelected: value => Theming.setAlgorithm(value)
         }
 
-        Note {
-            // The four fixes from the browser prototype are not in the CLI yet, and SPEC §4.13
-            // leaves it open whether to port them first or wire up the current engine now. Wired
-            // up now, and said out loud here rather than left as a surprise, because a palette
-            // that occasionally comes out muddy is a smaller problem than no palette at all.
-            text: "vivid is the reliable pick. The neutral-ramp, hue-merge, khaki-secondary and mud-taper fixes from the Palette Lab prototype aren't in palette-gen yet."
-        }
     }
 
     // ---- manual source ----
@@ -149,9 +142,6 @@ ColumnLayout {
     // of it that costs nothing.
     Expander {
         id: picker
-        property bool expanded: false
-
-        expanded: picker.expanded
 
         sourceComponent: ColumnLayout {
             spacing: 2
@@ -204,10 +194,6 @@ ColumnLayout {
     GroupLabel {
         Layout.topMargin: Theme.gapGroup
         text: "Repaint beyond the shell"
-    }
-
-    Note {
-        text: "A theme change re-renders these from the same palette. Brave is deliberately absent — a Chromium theme is an installable extension rather than a config file, so it needs its own generator (SPEC §4.13)."
     }
 
     Flow {

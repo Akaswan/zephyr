@@ -111,7 +111,7 @@ ColumnLayout {
                 // slider spends most of its travel in the bottom of the audible range.
                 // The exponent flattens that out; 0.3 is what makes the middle of the
                 // groove sound like the middle.
-                readonly property real curveExponent: 0.3
+                readonly property real curveExponent: .3
 
                 icon: stream.modelData?.audio?.muted ? "volume_off" : "volume_up"
                 iconInteractive: true

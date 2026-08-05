@@ -24,22 +24,36 @@ BarItem {
         precision: SystemClock.Minutes
     }
 
-    MaterialIcon {
-        anchors.verticalCenter: parent.verticalCenter
-        name: "schedule"
-        size: Theme.iconSize
-        color: root.contentColor
-    }
+    Row {
+    anchors.verticalCenter: parent.verticalCenter
+    spacing: 6
 
     Text {
         anchors.verticalCenter: parent.verticalCenter
-        text: Qt.formatDateTime(clock.date, "ddd d MMM  HH:mm")
+        text: Qt.formatDateTime(clock.date, "ddd MMM d")
         color: root.contentColor
-
-        // The mono family so the digits don't reflow as the minute ticks over -- the
-        // clock is the one thing in the bar whose width must not move (§2.4).
         font.family: Theme.monoFamily
         font.pixelSize: Theme.textMeta
         font.weight: Font.DemiBold
     }
+
+    // Custom circle dot
+    Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        width: 2
+        height: 2
+        radius: 2
+        color: root.contentColor
+        opacity: 0.8
+    }
+
+    Text {
+        anchors.verticalCenter: parent.verticalCenter
+        text: Qt.formatDateTime(clock.date, "h:mm AP")
+        color: root.contentColor
+        font.family: Theme.monoFamily
+        font.pixelSize: Theme.textMeta
+        font.weight: Font.DemiBold
+    }
+}
 }

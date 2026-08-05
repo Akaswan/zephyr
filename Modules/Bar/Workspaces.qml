@@ -179,7 +179,7 @@ Item {
                         text: slot.modelData.idx
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.textLabel
-                        font.weight: slot.active ? Font.Bold : Font.Normal
+                        font.weight: slot.active ? Font.Normal : Font.Normal
 
                         // The number always shows -- it is what tells you which key to
                         // hit -- with the icons riding alongside it rather than stacked

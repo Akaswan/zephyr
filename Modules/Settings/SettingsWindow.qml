@@ -180,12 +180,13 @@ PanelWindow {
 
                     delegate: ListRow {
                         required property var modelData
+                        required property int index
 
                         icon: modelData.icon
                         label: modelData.label
                         on: Panels.settingsPage === modelData.id
                         filled: false
-                        last: true
+                        last: index === win.pages.length - 1
                         onClicked: Panels.settingsPage = modelData.id
                     }
                 }
