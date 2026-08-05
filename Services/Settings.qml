@@ -1,0 +1,226 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+
+// Every user-settable value in the shell, in one persisted store.
+//
+// Hand-rolled over a FileView rather than a JsonAdapter, for two reasons: the
+// per-mode blocks (SPEC §2, §4.9) are nested objects that a flat adapter would
+// force into `acLockTimeout`/`batteryLockTimeout`-style name mangling, and every
+// value needs a defined default whether or not the file on disk has it yet --
+// `?? default` at the read site gives that for free and survives a settings
+// file written by an older build.
+//
+// Deliberately reads no other service. Mode reads Settings (to find the
+// per-mode defaults it should apply), so this cannot read Mode back; consumers
+// pick `laptop` or `desktop` themselves.
+Singleton {
+    id: root
+
+    readonly property string file: Quickshell.statePath("settings.json")
+
+    property var data: ({})
+    property bool loaded: false
+
+    // ---- reads ----------------------------------------------------------
+    // Style (DESIGN.md §3)
+    readonly property int styleVariant: root.data.styleVariant ?? 2          // Atmospheric
+    readonly property bool degradeOnBattery: root.data.degradeOnBattery ?? false
+    readonly property real blurBorderOpacity: root.data.blurBorderOpacity ?? 0.35
+
+    // Bar
+    readonly property string barPosition: root.data.barPosition ?? "top"
+    readonly property var barModules: root.data.barModules ?? root.defaultBarModules
+
+    // Theming (SPEC §4.13)
+    readonly property string themeSource: root.data.themeSource ?? "wallpaper"  // wallpaper | manual | pinned
+    readonly property string themeAlgo: root.data.themeAlgo ?? "vivid"
+    readonly property string themeManualAccent: root.data.themeManualAccent ?? "#89b4fa"
+    readonly property var themeTargets: root.data.themeTargets ?? root.defaultThemeTargets
+
+    // Wallpaper (SPEC §4.10)
+    readonly property string wallpaper: root.data.wallpaper ?? ""
+    readonly property var wallpapersPerOutput: root.data.wallpapersPerOutput ?? ({})
+    readonly property string wallpaperDir: root.data.wallpaperDir ?? (Quickshell.env("HOME") + "/Pictures/Wallpapers")
+
+    // Notifications (SPEC §4.3)
+    readonly property bool dnd: root.data.dnd ?? false
+    readonly property bool dndSuggestOnDock: root.data.dndSuggestOnDock ?? true
+    readonly property bool dndAllowCritical: root.data.dndAllowCritical ?? true
+    readonly property int notifRetention: root.data.notifRetention ?? 100
+    readonly property var notifAppRules: root.data.notifAppRules ?? ({})       // appName -> "allow"|"mute"|"critical"
+    readonly property int toastTimeoutLow: root.data.toastTimeoutLow ?? 4000
+    readonly property int toastTimeoutNormal: root.data.toastTimeoutNormal ?? 6000
+    readonly property int toastTimeoutCritical: root.data.toastTimeoutCritical ?? 0   // 0 = until dismissed
+
+    // OSD (SPEC §4.6)
+    readonly property bool osdVolume: root.data.osdVolume ?? true
+    readonly property bool osdBrightness: root.data.osdBrightness ?? true
+    readonly property bool osdMic: root.data.osdMic ?? true
+    readonly property bool osdCapsLock: root.data.osdCapsLock ?? true
+    readonly property bool osdProfile: root.data.osdProfile ?? true
+
+    // Per-mode blocks (SPEC §2, §4.9, §4.5). Independent values for Laptop and
+    // Desktop, exactly as DMS's ac*/battery* split did -- but declared once
+    // with a shape instead of twice with a prefix.
+    readonly property var laptop: Object.assign({}, root.defaultLaptop, root.data.laptop ?? ({}))
+    readonly property var desktop: Object.assign({}, root.defaultDesktop, root.data.desktop ?? ({}))
+
+    readonly property var defaultLaptop: ({
+            screenOff: 300,          // seconds; 0 disables
+            lock: 600,
+            suspend: 900,
+            lidClose: "suspend",     // suspend | lock | ignore
+            lockBeforeSuspend: true,
+            powerProfile: "Quiet",
+            keyboardBrightness: 0,
+            slashEnabled: false
+        })
+
+    readonly property var defaultDesktop: ({
+            screenOff: 1800,
+            lock: 0,
+            suspend: 0,
+            lidClose: "ignore",      // clamshell: a docked closed lid is normal operation
+            lockBeforeSuspend: true,
+            powerProfile: "Performance",
+            keyboardBrightness: 3,
+            slashEnabled: true
+        })
+
+    // Whether the per-mode hardware defaults have been learned yet. SPEC §2:
+    // lighting is "user-set, mode-remembered, not auto-decided" -- so nothing
+    // is applied until the user has actually set it once in that mode.
+    readonly property var learned: root.data.learned ?? ({
+            laptop: false,
+            desktop: false
+        })
+
+    // Input (SPEC §4.17 -> niri `input`)
+    readonly property real mouseSpeed: root.data.mouseSpeed ?? 0
+    readonly property string mouseAccel: root.data.mouseAccel ?? "adaptive"
+    readonly property real touchpadSpeed: root.data.touchpadSpeed ?? 0
+    readonly property string touchpadAccel: root.data.touchpadAccel ?? "adaptive"
+    readonly property bool naturalScroll: root.data.naturalScroll ?? true
+    readonly property bool tapToClick: root.data.tapToClick ?? true
+    readonly property string scrollMethod: root.data.scrollMethod ?? "two-finger"
+    readonly property string clickMethod: root.data.clickMethod ?? "clickfinger"
+
+    // Layout (SPEC §4.17 -> niri `layout`).
+    //
+    // Real defaults rather than null, and that is a decision: these are the values
+    // niri is running with today, and Zephyr writing them means the shell's own
+    // radius and spacing -- which derive from niri's config, not from Zephyr's --
+    // have a source once the DMS-generated layout.kdl is out of the include list.
+    // Leaving them null closed the loop on paper and left the shell reading its
+    // fallbacks in practice.
+    readonly property int gaps: root.data.gaps ?? 8
+    readonly property int borderWidth: root.data.borderWidth ?? 1
+    readonly property int focusRingWidth: root.data.focusRingWidth ?? 1
+    readonly property int cornerRadius: root.data.cornerRadius ?? 12
+
+    // Displays (SPEC §4.17 -> niri `output`). Keyed by output name.
+    readonly property var outputs: root.data.outputs ?? ({})
+
+    // Launcher
+    readonly property var appUsage: root.data.appUsage ?? ({})   // desktop id -> { count, last }
+
+    readonly property var defaultBarModules: ({
+            workspaces: true,
+            media: true,
+            clock: true,
+            tray: true,
+            updates: true,
+            notifications: true,
+            mode: true,
+            g14: true,
+            peripherals: true,
+            status: true
+        })
+
+    // Which of DMS's matugen templates a theme change re-renders. The template
+    // rendering step doesn't care which engine computed the colours, so this is
+    // most of SPEC §4.13's "changes everything" for free.
+    readonly property var defaultThemeTargets: ({
+            gtk: true,
+            kitty: true,
+            foot: true,
+            alacritty: false,
+            ghostty: false,
+            wezterm: false,
+            qt: true,
+            niri: true,
+            nvim: true,
+            vscode: true,
+            zed: false,
+            emacs: false,
+            discord: false,
+            firefox: false,
+            pywalfox: false
+        })
+
+    // ---- writes ---------------------------------------------------------
+    // Reassigns rather than mutates: writing into a `var` object fires no
+    // change signal, so every binding reading it would only catch up the next
+    // time some unrelated key happened to move.
+    function set(key: string, value) {
+        const next = Object.assign({}, root.data);
+        next[key] = value;
+        root.data = next;
+        saveTimer.restart();
+    }
+
+    // One level down, for the per-mode blocks and the keyed maps.
+    function setIn(key: string, subKey: string, value) {
+        const branch = Object.assign({}, root.data[key] ?? ({}));
+        branch[subKey] = value;
+        root.set(key, branch);
+    }
+
+    function setMode(mode: string, key: string, value) {
+        root.setIn(mode, key, value);
+    }
+
+    function modeValue(mode: string, key: string) {
+        return (mode === "desktop" ? root.desktop : root.laptop)[key];
+    }
+
+    function markLearned(mode: string) {
+        root.setIn("learned", mode, true);
+    }
+
+    function reset(key: string) {
+        const next = Object.assign({}, root.data);
+        delete next[key];
+        root.data = next;
+        saveTimer.restart();
+    }
+
+    Timer {
+        id: saveTimer
+        interval: 400
+        onTriggered: if (root.loaded)
+            store.setText(JSON.stringify(root.data, null, 2))
+    }
+
+    FileView {
+        id: store
+        path: root.file
+        printErrors: false
+
+        onLoaded: {
+            try {
+                const parsed = JSON.parse(store.text());
+                if (parsed && typeof parsed === "object")
+                    root.data = parsed;
+            } catch (e) {}
+            root.loaded = true;
+        }
+
+        // No settings file yet is the normal first run, not an error -- and
+        // saving has to be armed either way or the first change is lost.
+        onLoadFailed: root.loaded = true
+    }
+}

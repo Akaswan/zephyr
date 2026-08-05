@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Zephyr's theme engine driver: produce a palette, then repaint the desktop.
+
+Two jobs, deliberately in one place rather than in the shell:
+
+1. *Produce* the palette. Wraps ~/.local/bin/palette-gen, which already does the
+   wallpaper -> Material-role-JSON work (downsample with ImageMagick, k-means the
+   pixels, pick primary/secondary/tertiary by population x vividness, derive a
+   neutral ramp, stamp out dark+light). It is imported as a module rather than
+   shelled out to, because the `manual` and `pinned` theme sources (SPEC §4.13)
+   need its role table without its image pipeline.
+
+2. *Render* the targets. The Material-role JSON shape here is the same one DMS's
+   matugen run produced, which means the matugen templates already installed on
+   this machine render against it unchanged -- the template step never cared which
+   engine computed the input colours. That is most of SPEC §4.13's "a theme change
+   is not a shell-only event" for free.
+
+Not covered: Brave/Chromium. It has no template at all (a Chromium theme is an
+installable extension with a `theme` block in its manifest, not a config file a
+template can drop into), so it needs new infrastructure and is deliberately a
+fast-follow -- SPEC §4.13's decision, restated here so the gap is visible at the
+place someone would look for it.
+
+Usage:
+    zephyr-theme palette --out P [--image IMG --algo A | --accent '#rrggbb']
+    zephyr-theme render  --palette P [--mode dark|light] [--targets a,b,c]
+    zephyr-theme apply   --out P [--image IMG --algo A | --accent '#rrggbb']
+                         [--mode ...] [--targets ...]
+    zephyr-theme targets            # list target ids, one per line
+"""
+
+from __future__ import annotations
+
+import argparse
+import colorsys
+import importlib.util
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+PALETTE_GEN = HOME / ".local/bin/palette-gen"
+TEMPLATES = Path("/usr/share/quickshell/dms/matugen/templates")
+
+# ---------------------------------------------------------------------------
+# Targets.
+#
+# `template` is a filename in TEMPLATES; `out` is where the rendered result goes.
+# The output paths are the ones the user's own configs already include (kitty's
+# `include current-theme.conf`, GTK's generated gtk.css, and so on), so a theme
+# change lands with no manual rewiring. `variant` picks a light-specific template
+# where one exists.
+#
+# niri is deliberately absent. Zephyr owns exactly one generated KDL file
+# (~/.config/niri/zephyr.kdl, written by Services/NiriWrite.qml) and the colours
+# go in there along with the geometry, rather than in a second generated file
+# that could disagree with it.
+TARGETS: dict[str, dict] = {
+    "gtk": {
+        "template": "gtk-colors.css",
+        "light_template": "gtk-light-colors.css",
+        "out": ["~/.config/gtk-3.0/gtk.css", "~/.config/gtk-4.0/gtk.css"],
+    },
+    "kitty": {"template": "kitty.conf", "out": ["~/.config/kitty/current-theme.conf"]},
+    "kitty_tabs": {"template": "kitty-tabs.conf", "out": ["~/.config/kitty/dank-tabs.conf"]},
+    "foot": {"template": "foot.ini", "out": ["~/.config/foot/colors.ini"]},
+    "alacritty": {"template": "alacritty.toml", "out": ["~/.config/alacritty/dank-theme.toml"]},
+    "ghostty": {"template": "ghostty.conf", "out": ["~/.config/ghostty/themes/zephyr"]},
+    "wezterm": {"template": "wezterm.toml", "out": ["~/.config/wezterm/colors/zephyr.toml"]},
+    "qt": {
+        "template": "qtct-colors.conf",
+        "out": [
+            "~/.config/qt5ct/colors/zephyr.conf",
+            "~/.config/qt6ct/colors/zephyr.conf",
+        ],
+    },
+    "kcolorscheme": {
+        "template": "kcolorscheme.colors",
+        "light_template": "light-kcolorscheme.colors",
+        "out": ["~/.local/share/color-schemes/Zephyr.colors"],
+    },
+    "nvim": {"template": "neovim-colors.lua", "out": ["~/.config/nvim/lua/dank-colors.lua"]},
+    "nvim_lualine": {"template": "neovim-lualine.lua", "out": ["~/.config/nvim/lua/dank-lualine.lua"]},
+    "vscode": {
+        "template": "vscode-color-theme-dark.json",
+        "light_template": "vscode-color-theme-light.json",
+        "out": ["~/.vscode/extensions/dank-theme/themes/dank-color-theme.json"],
+    },
+    "zed": {"template": "dank-zed.json", "out": ["~/.config/zed/themes/zephyr.json"]},
+    "emacs": {"template": "dank-emacs.el", "out": ["~/.emacs.d/dank-colors.el"]},
+    "discord": {
+        "template": "vesktop.css",
+        "out": [
+            "~/.config/vesktop/themes/dank-discord.css",
+            "~/.config/Vencord/themes/dank-discord.css",
+            "~/.config/equibop/themes/dank-discord.css",
+        ],
+    },
+    "firefox": {"template": "firefox-userchrome.css", "out": []},  # profile path resolved below
+    "pywalfox": {"template": "pywalfox-colors.json", "out": ["~/.cache/wal/colors.json"]},
+    "hyprland": {"template": "hypr-colors.lua", "out": ["~/.config/hypr/colors.conf"]},
+}
+
+
+# ---------------------------------------------------------------------------
+# palette-gen, imported rather than shelled out to.
+def load_palette_gen():
+    if not PALETTE_GEN.exists():
+        return None
+    spec = importlib.util.spec_from_loader(
+        "palette_gen",
+        importlib.machinery.SourceFileLoader("palette_gen", str(PALETTE_GEN)),
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def palette_from_image(image: str, algo: str) -> dict:
+    pg = load_palette_gen()
+    if pg is None:
+        raise SystemExit(f"palette-gen not found at {PALETTE_GEN}")
+    if shutil.which("magick") is None:
+        raise SystemExit("palette-gen needs ImageMagick (`magick`) to read the wallpaper")
+    pixels = pg.decode_image(Path(image))
+    return pg.build_result(pixels, algo)
+
+
+def palette_from_accent(hex_accent: str) -> dict:
+    """Build the same role table from one hand-picked colour.
+
+    The `manual` theme source (SPEC §4.13 option 2) needs a full Material role set
+    from a single seed, with no wallpaper involved. Rather than reimplement the
+    role table -- which would immediately drift from the wallpaper path and give
+    the two sources subtly different shells -- this reuses palette-gen's own
+    build_palette() and hands it hand-made seeds.
+
+    The secondary and tertiary seeds are placed at fixed hue offsets from the
+    accent. palette-gen renders every hue-tinted role at a role-fixed
+    saturation/lightness and uses only the seed's *hue*, so the offsets are the
+    entire choice being made here.
+    """
+    pg = load_palette_gen()
+    if pg is None:
+        raise SystemExit(f"palette-gen not found at {PALETTE_GEN}")
+
+    hex_accent = hex_accent.lstrip("#")
+    r, g, b = (int(hex_accent[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    hp = h * 360
+
+    def seed(hue):
+        return {"h": hue % 360, "s": s, "l": l, "population": 1.0}
+
+    primary = seed(hp)
+    secondary = seed(hp + 150)   # far enough to read as a different family
+    tertiary = seed(hp + 60)
+
+    hn = (secondary["h"] + pg.NEUTRAL_HUE_OFFSET) % 360
+    dark, light = pg.build_palette(primary, secondary, tertiary)
+    dank16 = pg.build_dank16(primary, secondary, hn)
+    return {
+        "meta": {"algo": "manual", "accent": "#" + hex_accent, "neutral_hue": round(hn, 1)},
+        "dank16": {k: {"dark": v, "light": v, "default": v} for k, v in dank16.items()},
+        "colors": {"dark": dark, "light": light},
+    }
+
+
+# ---------------------------------------------------------------------------
+# Template rendering.
+#
+# The grammar the installed templates actually use, and nothing more:
+#   {{colors.<role>.<default|dark|light>.<hex|hex_stripped|red|green|blue>}}
+#   {{dank16.color<N>.<default|dark|light>.<same fields>}}
+#   {{ is_dark_mode }}   {{image}}
+#
+# `default` resolves to whichever mode is being rendered, which is what matugen
+# does and is why one template covers both.
+PLACEHOLDER = re.compile(
+    r"\{\{\s*(colors|dank16)\.([A-Za-z0-9_]+)\.(default|dark|light)\.(hex|hex_stripped|red|green|blue)\s*\}\}"
+)
+SIMPLE = re.compile(r"\{\{\s*(is_dark_mode|image)\s*\}\}")
+
+
+def render(text: str, palette: dict, mode: str, image: str) -> str:
+    def group(kind: str, variant: str) -> dict:
+        want = mode if variant == "default" else variant
+        if kind == "colors":
+            return palette.get("colors", {}).get(want, {})
+        # dank16 entries are per-colour dicts of {dark, light, default}
+        return {k: v.get(want, v.get("default")) for k, v in palette.get("dank16", {}).items()}
+
+    def sub(m: re.Match) -> str:
+        kind, role, variant, field = m.groups()
+        value = group(kind, variant).get(role)
+        if value is None:
+            # Leave an unknown role visibly unresolved rather than writing an
+            # empty string: a config file with `foreground=` silently falls back
+            # to something plausible, and the missing role is then invisible.
+            return m.group(0)
+        h = str(value).lstrip("#")
+        if field == "hex":
+            return "#" + h
+        if field == "hex_stripped":
+            return h
+        idx = {"red": 0, "green": 2, "blue": 4}[field]
+        return str(int(h[idx : idx + 2], 16))
+
+    out = PLACEHOLDER.sub(sub, text)
+    out = SIMPLE.sub(
+        lambda m: ("true" if mode == "dark" else "false") if m.group(1) == "is_dark_mode" else (image or ""),
+        out,
+    )
+    return out
+
+
+def firefox_chrome_paths() -> list[str]:
+    """Every Firefox/Zen profile that already has a chrome/ directory.
+
+    Only existing ones: creating chrome/userChrome.css in a profile that never
+    asked for it does nothing without toolkit.legacyUserProfileCustomizations,
+    and writing into profiles the user does not use is noise.
+    """
+    out = []
+    for base in ("~/.mozilla/firefox", "~/.zen"):
+        root = Path(base).expanduser()
+        if not root.is_dir():
+            continue
+        for profile in root.iterdir():
+            chrome = profile / "chrome"
+            if chrome.is_dir():
+                out.append(str(chrome / "userChrome.css"))
+    return out
+
+
+def render_targets(palette: dict, mode: str, targets: list[str], image: str) -> list[str]:
+    written = []
+    for name in targets:
+        spec = TARGETS.get(name)
+        if spec is None:
+            print(f"zephyr-theme: unknown target {name!r}", file=sys.stderr)
+            continue
+
+        tmpl_name = spec["template"]
+        if mode == "light" and spec.get("light_template"):
+            tmpl_name = spec["light_template"]
+        tmpl = TEMPLATES / tmpl_name
+        if not tmpl.exists():
+            print(f"zephyr-theme: template missing: {tmpl}", file=sys.stderr)
+            continue
+
+        body = render(tmpl.read_text(), palette, mode, image)
+
+        outs = [Path(p).expanduser() for p in spec["out"]]
+        if name == "firefox":
+            outs = [Path(p) for p in firefox_chrome_paths()]
+
+        for out in outs:
+            # Only into directories that already exist, except for the ones this
+            # tool legitimately owns (a themes/ subdir it is the only writer of).
+            if not out.parent.exists():
+                if any(part in ("themes", "colors", "color-schemes") for part in out.parts[-2:]):
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                else:
+                    continue
+            out.write_text(body)
+            written.append(str(out))
+    return written
+
+
+# ---------------------------------------------------------------------------
+def build(args) -> dict:
+    if args.accent:
+        return palette_from_accent(args.accent)
+    if not args.image:
+        raise SystemExit("need --image or --accent")
+    return palette_from_image(args.image, args.algo)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="zephyr-theme")
+    ap.add_argument("command", choices=["palette", "render", "apply", "targets"])
+    ap.add_argument("--image")
+    ap.add_argument("--accent")
+    ap.add_argument("--algo", default="vivid")
+    ap.add_argument("--out", help="where to write palette.json")
+    ap.add_argument("--palette", help="an existing palette.json to render from")
+    ap.add_argument("--mode", default="dark", choices=["dark", "light"])
+    ap.add_argument("--targets", default="")
+    args = ap.parse_args()
+
+    if args.command == "targets":
+        for name in TARGETS:
+            print(name)
+        return
+
+    if args.command == "render":
+        if not args.palette:
+            raise SystemExit("render needs --palette")
+        palette = json.loads(Path(args.palette).read_text())
+    else:
+        palette = build(args)
+        if args.out:
+            out = Path(args.out).expanduser()
+            out.parent.mkdir(parents=True, exist_ok=True)
+            # Written whole, atomically-ish: the shell watches this file, and a
+            # half-written JSON blob is a parse failure that would blank the
+            # palette for a frame.
+            tmp = out.with_suffix(out.suffix + ".tmp")
+            tmp.write_text(json.dumps(palette, indent=2))
+            os.replace(tmp, out)
+
+    if args.command in ("render", "apply"):
+        targets = [t for t in args.targets.split(",") if t]
+        written = render_targets(palette, args.mode, targets, args.image or "")
+        for p in written:
+            print(p)
+
+
+if __name__ == "__main__":
+    main()

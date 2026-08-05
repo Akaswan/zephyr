@@ -1,0 +1,2 @@
+- The Style page of the settings has only the top like 1/5 filled and the bottom is completely empty. Would be cool to include an example of what each style type looks like.
+- Currently can't move around the monitors in the Arrangement menu, and in atmospheric and vitereous
