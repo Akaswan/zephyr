@@ -145,7 +145,14 @@ ClippingRectangle {
         layer.enabled: frost.visible
         layer.effect: MultiEffect {
             blurEnabled: true
-            blurMax: 32
+
+            // Both of these are style tokens the user can tune (Settings -> Style), with the `??`
+            // covering the one style that never asks for frost and so declares neither. The px
+            // figure matters more than it looks: the Image above is decoded at a third of the
+            // output's resolution *because* it is about to be blurred by roughly this much, so a
+            // frost turned down to a few px is sampling a texture that no longer has the detail to
+            // reward it.
+            blurMax: Style.t.frostBlur ?? 32
             blur: 1.0
 
             // Desaturated, not saturated. Frost should carry the wallpaper's colour without its
@@ -155,7 +162,8 @@ ClippingRectangle {
 
             // Darkened, because every surface stacks its own translucent fill on top of this and the
             // sum tends bright -- and on an OLED panel a darker frost is also cheaper to light.
-            brightness: -0.12
+            // Negated at the read site so the token can be a "dim" that goes up.
+            brightness: -(Style.t.frostDim ?? 0.12)
         }
     }
 }

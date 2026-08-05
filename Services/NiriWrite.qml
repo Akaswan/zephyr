@@ -44,6 +44,22 @@ Singleton {
         printErrors: false
     }
 
+    // niri normally notices config edits itself, but output placement needs a reliable live
+    // apply: otherwise the Arrangement page can save coordinates without the compositor ever
+    // adopting them for the current session.
+    Process {
+        id: reloadConfig
+
+        command: ["niri", "msg", "action", "load-config-file"]
+        stderr: StdioCollector {
+            onStreamFinished: {
+                const error = String(text).trim();
+                if (error)
+                    console.warn("Could not reload generated niri config: " + error);
+            }
+        }
+    }
+
     // Rewritten whenever anything it derives from moves. Debounced, because
     // dragging a gaps slider fires per pixel and niri reloads its config on every
     // write -- which is cheap but not free, and a reload mid-drag makes the
@@ -173,6 +189,8 @@ Singleton {
         }
 
         file.setText(L.join("\n"));
+        if (root.included)
+            reloadConfig.running = true;
     }
 
     // Written once at startup so a fresh install lands a valid file immediately,

@@ -30,6 +30,15 @@ Singleton {
     readonly property bool degradeOnBattery: root.data.degradeOnBattery ?? false
     readonly property real blurBorderOpacity: root.data.blurBorderOpacity ?? 0.35
 
+    // Per-style token overrides, driven by Settings -> Style. One flat object keyed
+    // "<style>.<tweak>" rather than a block per style: setIn reaches exactly one
+    // level down, and a nested shape would need a setter of its own for no gain.
+    //
+    // Nothing in here has a default *here*. The fallback is passed in at the read
+    // site in Config/Style.qml, which is where the design's own value already lives
+    // -- duplicating it as a Settings default is how the two drift apart.
+    readonly property var styleTweaks: root.data.styleTweaks ?? ({})
+
     // Bar
     readonly property string barPosition: root.data.barPosition ?? "top"
     readonly property var barModules: root.data.barModules ?? root.defaultBarModules
@@ -189,6 +198,28 @@ Singleton {
 
     function markLearned(mode: string) {
         root.setIn("learned", mode, true);
+    }
+
+    // Untyped return on purpose: the same accessor serves the real-valued tweaks and
+    // the bool ones, and a declared `real` would coerce a stored false to 0.
+    function tweak(style, key, fallback) {
+        const v = root.styleTweaks[style + "." + key];
+        return (v === undefined || v === null) ? fallback : v;
+    }
+
+    function setTweak(style: string, key: string, value) {
+        root.setIn("styleTweaks", style + "." + key, value);
+    }
+
+    // Drops one style's overrides and leaves the other two alone -- "reset" on the
+    // Style page means the style you are looking at, not all three.
+    function resetTweaks(style: string) {
+        const prefix = style + ".";
+        const next = ({});
+        for (const k in root.styleTweaks)
+            if (k.indexOf(prefix) !== 0)
+                next[k] = root.styleTweaks[k];
+        root.set("styleTweaks", next);
     }
 
     function reset(key: string) {

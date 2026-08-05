@@ -1,5 +1,5 @@
-- The Style page of the settings has only the top like 1/5 filled and the bottom is completely empty. Would be cool to include an example of what each style type looks like.
-- Currently can't move around the monitors in the Arrangement menu, and in atmospheric and vitereous you can't see the monitors either, theres no contrast between them and the background. The monitors are also not centered.
+- [DONE] The Style page of the settings has only the top like 1/5 filled and the bottom is completely empty. Would be cool to include tweaks for the theme
+- [DONE] Currently can't move around the monitors in the Arrangement menu, and in atmospheric and vitereous you can't see the monitors either, theres no contrast between them and the background. The monitors are also not centered.
 - In general with atmospheric theres not enough contrast between things, like for example for the slider bars, the part that isn't the primary color is basially the same color as the background. Another example is in the hub and G14 menu, each like section is nearly the same color as the background so its kind of disorienting.
 - You cant scroll in the Bar and Keybinds menu
 - In the network section in the hub the wifi and bluetooth names, are too far down: theres not equal padding on the top and bottom.
