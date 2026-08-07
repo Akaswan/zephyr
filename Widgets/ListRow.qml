@@ -21,6 +21,11 @@ Item {
     property string label: ""
     property string sub: ""
 
+    // A small status glyph layered over the lower-right of the row's identifying
+    // icon -- for example, a Bluetooth device's battery without tinting its label.
+    property string badgeIcon: ""
+    property color badgeIconColor: Theme.fgDim
+
     property bool on: false
     property bool danger: false
     property bool available: true
@@ -86,13 +91,30 @@ Item {
         anchors.rightMargin: Theme.padWell
         spacing: Theme.gapGroup
 
-        MaterialIcon {
+        Item {
             Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: root.icon !== "" ? 15 : 0
+            Layout.preferredHeight: 15
             visible: root.icon !== ""
-            name: root.icon
-            size: 15
-            filled: root.on
-            color: root.on ? surface.contentColor : Theme.fgDim
+
+            MaterialIcon {
+                anchors.centerIn: parent
+                name: root.icon
+                size: 15
+                filled: root.on
+                color: root.on ? surface.contentColor : Theme.fgDim
+            }
+
+            MaterialIcon {
+                anchors {
+                    right: parent.right
+                    bottom: parent.bottom
+                }
+                visible: root.badgeIcon !== ""
+                name: root.badgeIcon
+                size: 8
+                color: root.badgeIconColor
+            }
         }
 
         ColumnLayout {

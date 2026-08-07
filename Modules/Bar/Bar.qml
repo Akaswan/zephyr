@@ -92,6 +92,7 @@ PanelWindow {
             MediaPill {
                 visible: Settings.barModules.media !== false
                 leadGap: Theme.gapGroup
+                screen: bar.screen
             }
         }
 

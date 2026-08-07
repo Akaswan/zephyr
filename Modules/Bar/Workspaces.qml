@@ -8,10 +8,15 @@ import qs.Widgets
 // icons of their windows, empty ones just their number, and a single accent pill slides
 // between them rather than each slot animating its own background.
 //
-// Which makes it a segmented control, and it is drawn as one: a Well you choose
-// *within*, with the solid accent spent on the sliding fill. That is one of the four
-// places DESIGN.md §2.6 allows solid accent, and it is why this pill is recessed while
-// the two next to it are raised.
+// Which makes it a segmented control, and it is drawn as one: the solid accent is spent
+// on the sliding fill, which is one of the four places DESIGN.md §2.6 allows it.
+//
+// The track is a Control, not a Well, so it reads as a pill in the same plane as the
+// ones beside it -- a switch sitting on the wallpaper rather than a groove cut into it.
+// Each workspace then gets its own recessed spot *inside* that pill, so the group reads
+// as a switch with several positions rather than a strip of numbers with one of them
+// lit. The Control/Well relationship is the same one a Groove has inside a Card; it is
+// only the outer role that changed.
 Item {
     id: root
 
@@ -32,9 +37,21 @@ Item {
 
     // The track.
     Surface {
+        id: track
+
         anchors.fill: parent
-        role: Surface.Role.Well
+        role: Surface.Role.Control
         pill: true
+
+        // On the desktop with nothing of ours behind it, like every other pill. The
+        // hover and selection surfaces below sit *on* this one, so they are backed and
+        // must not lay a second ground.
+        floating: true
+
+        // Nothing presses the track itself -- the slots inside it take every click --
+        // so it gets none of the reactive state, and it must not scale under a press
+        // landing on one of them.
+        scalesOnPress: false
     }
 
     // The hovered slot, under the selection.
@@ -118,6 +135,7 @@ Item {
                 required property int index
 
                 readonly property bool active: slot.index === root.activeIndex
+                readonly property bool urgent: slot.modelData.is_urgent === true && !slot.active
 
                 // Every window on this workspace, in the order niri actually lays them
                 // out: by column, then by tile within the column. Ascending window id --
@@ -155,6 +173,28 @@ Item {
                     }
                 }
 
+                // One resting position of the switch. Declared inside the delegate --
+                // so it paints over the sliding hover and selection surfaces -- and
+                // faded out whenever either of those is on this slot, which is what
+                // keeps it from covering them.
+                Surface {
+                    anchors.centerIn: parent
+                    width: parent.width
+                    height: 20
+                    role: Surface.Role.Well
+                    pill: true
+                    scalesOnPress: false
+
+                    visible: !slot.urgent
+                    opacity: (slot.active || root.hoveredIndex === slot.index) ? 0 : 1
+
+                    Behavior on opacity {
+                        NumberAnimation {
+                            duration: Theme.animState
+                        }
+                    }
+                }
+
                 // Urgency is the one thing here that gets to interrupt: a workspace
                 // asking for attention has to be visible without the accent pill on it.
                 Surface {
@@ -164,7 +204,7 @@ Item {
                     role: Surface.Role.Control
                     pill: true
                     scalesOnPress: false
-                    visible: slot.modelData.is_urgent === true && !slot.active
+                    visible: slot.urgent
                     danger: true
                     on: true
                 }
@@ -184,7 +224,7 @@ Item {
                         // The number always shows -- it is what tells you which key to
                         // hit -- with the icons riding alongside it rather than stacked
                         // under it.
-                        color: slot.active ? activePill.contentColor : (slot.occupied ? Theme.fg : Theme.fgDim)
+                        color: slot.active ? activePill.contentColor : (slot.occupied ? track.contentColor : Theme.fgDim)
 
                         Behavior on color {
                             ColorAnimation {
@@ -237,7 +277,7 @@ Item {
                                     height: 4
                                     radius: 2
                                     visible: winIcon.iconPath === ""
-                                    color: slot.active ? activePill.contentColor : (winIcon.focused ? Theme.fg : Theme.fgDim)
+                                    color: slot.active ? activePill.contentColor : (winIcon.focused ? track.contentColor : Theme.fgDim)
                                     opacity: winIcon.focused ? 1 : 0.4
                                 }
                             }

@@ -71,6 +71,8 @@ ColumnLayout {
                     return dev.modelData.batteryAvailable ? Math.round(dev.modelData.battery * 100) + "% battery" : "Connected";
                 return dev.modelData.paired ? "Paired" : "Available";
             }
+            badgeIcon: dev.modelData.connected && dev.modelData.batteryAvailable ? "battery_full" : ""
+            badgeIconColor: Theme.batteryColor(dev.modelData.battery * 100)
             on: dev.modelData.connected
             interactive: false
             last: dev.index === Bt.sorted.length - 1

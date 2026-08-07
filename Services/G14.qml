@@ -28,6 +28,23 @@ Singleton {
     readonly property int cpuTemp: sensors.cpu_temp ?? 0
     readonly property real socWatts: sensors.soc_watts ?? 0
     readonly property var fans: sensors.fans ?? ({})
+
+    // A small, in-memory history for the G14 panel's fan traces. The fast sensor poll
+    // already runs every three seconds, so keeping one reading per poll costs no extra
+    // wakeups and gives the graph a fixed three-minute horizon.
+    readonly property int sensorInterval: 3000
+    readonly property int fanHistoryLimit: 60
+
+    // What the trace's horizontal axis actually spans, derived rather than written down
+    // twice: the panel labels the graph with this, and a poll interval changed here has to
+    // change the label with it or the graph starts lying about its own horizon.
+    readonly property int fanHistorySpanMinutes: Math.max(1, Math.round(fanHistoryLimit * sensorInterval / 60000))
+
+    property var fanHistory: ({
+                                  cpu_fan: [],
+                                  gpu_fan: [],
+                                  mid_fan: []
+                              })
     readonly property var dgpu: sensors.dgpu ?? ({})
     readonly property var battery: sensors.battery ?? ({})
     readonly property var platform: sensors.platform ?? ({})
@@ -42,6 +59,20 @@ Singleton {
         return vals.length ? Math.max(...vals) : 0;
     }
 
+    // `fanHistory` is reassigned rather than mutated in place so the graph bindings
+    // are notified for every sample. Missing fan data is not added as an invented
+    // zero; a bad read should leave the last known trace intact rather than look like
+    // the fan stopped.
+    function recordFanSample(reading: var) {
+        const next = {};
+        for (const id of ["cpu_fan", "gpu_fan", "mid_fan"]) {
+            const previous = root.fanHistory[id] ?? [];
+            const rpm = reading[id]?.rpm;
+            next[id] = rpm === undefined ? previous : previous.concat([rpm]).slice(-root.fanHistoryLimit);
+        }
+        root.fanHistory = next;
+    }
+
     // ---- reads ----
     Process {
         id: sensorsProc
@@ -49,7 +80,9 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    root.sensors = JSON.parse(text);
+                    const reading = JSON.parse(text);
+                    root.sensors = reading;
+                    root.recordFanSample(reading.fans ?? ({}));
                 } catch (e) {}
             }
         }
@@ -68,7 +101,7 @@ Singleton {
     }
 
     Timer {
-        interval: 3000
+        interval: root.sensorInterval
         running: true
         repeat: true
         triggeredOnStart: true

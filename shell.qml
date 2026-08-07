@@ -6,8 +6,10 @@ import Quickshell
 import qs.Config
 import qs.Services
 import qs.Modules.Bar
+import qs.Modules.Calendar
 import qs.Modules.Hub
 import qs.Modules.G14
+import qs.Modules.Media
 import qs.Modules.Notifications
 import qs.Modules.Launcher
 import qs.Modules.Lock
@@ -48,6 +50,8 @@ ShellRoot {
     HubPanel {}
     G14Panel {}
     NotifPanel {}
+    CalendarPanel {}
+    MediaPanel {}
 
     // ---- overlays --------------------------------------------------------
     // Toasts and the OSD are per-output: a notification popup belongs on the screen you

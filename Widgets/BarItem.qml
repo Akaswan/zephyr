@@ -5,10 +5,12 @@ import qs.Config
 // One pill in the bar. Carries the whole bar interaction language so a new bar
 // widget gets it for free.
 //
-// A Control when it does something, a Well when it is only a readout -- the same
-// distinction as everywhere else in the shell, and the reason the media pill looks
-// recessed while the status pill next to it looks pressable. `interactive: false` is
-// what picks the Well.
+// Every pill is a Control, including the ones that only read something out. The bar is
+// a single row of objects at one elevation, and the Control/Well distinction -- correct
+// as it is inside a panel -- put the peripherals pill on a visibly different tone from
+// the seven around it, which read as a rendering fault rather than as "this one is not
+// pressable". `interactive: false` still governs the cursor, the hover and press
+// channels, and the MouseArea; it just no longer changes the surface.
 //
 // `collapsible` is here rather than in the widgets that need it because collapsing has
 // to close the gap to its neighbour as well as its own width, and a pill that
@@ -20,9 +22,8 @@ Item {
     property bool on: false
     property bool available: true
 
-    // Urgent rather than destructive, in the bar's case: the battery going critical is the only
-    // unprompted colour change in a resting bar, and it tints the same way an active control
-    // does rather than getting a treatment of its own.
+    // Urgent rather than destructive: a bar item can carry a destructive state without
+    // becoming a separate visual language from active controls.
     property bool danger: false
     property alias spacing: row.spacing
 
@@ -65,38 +66,13 @@ Item {
         }
     }
 
-    Surface {
-        id: surface
-
-        anchors {
-            left: parent.left
-            leftMargin: root.leadGap
-            right: parent.right
-            top: parent.top
-            bottom: parent.bottom
-        }
-
-        role: root.interactive ? Surface.Role.Control : Surface.Role.Well
-        pill: true
-
-        on: root.on
-        danger: root.danger
-        available: root.available
-        hovered: root.interactive && ma.containsMouse
-        pressed: root.interactive && ma.pressed
-
-        // The bar sits at the screen edge with a few px of slack above it; a pill that
-        // shrank on press would visibly detach from its neighbours in a tight row.
-        scalesOnPress: false
-
-        Row {
-            id: row
-
-            anchors.centerIn: parent
-            spacing: Theme.gapTight
-        }
-    }
-
+    // Declared before the Surface, so it sits *under* the pill's content rather than over
+    // it. That ordering is the whole reason a pill can be pressable and still hold
+    // controls of its own: DESIGN.md §2.5 says the inner MouseArea takes the grab, and an
+    // outer one stacked on top takes it first instead -- which is how the media pill's
+    // transport buttons would stop responding the moment the pill itself became clickable.
+    // Items that do not accept mouse events are transparent to them, so everything that is
+    // not a nested control still falls through to here.
     MouseArea {
         id: ma
 
@@ -117,6 +93,43 @@ Item {
         onWheel: event => {
             root.wheel(event.angleDelta.y);
             event.accepted = true;
+        }
+    }
+
+    Surface {
+        id: surface
+
+        anchors {
+            left: parent.left
+            leftMargin: root.leadGap
+            right: parent.right
+            top: parent.top
+            bottom: parent.bottom
+        }
+
+        role: Surface.Role.Control
+        pill: true
+
+        // The bar has no background of its own (Modules/Bar/Bar.qml), so this Control is
+        // composited straight onto the desktop and has to supply the ground a Control
+        // inside a panel gets for free. See Widgets/Surface.qml's `floating`.
+        floating: true
+
+        on: root.on
+        danger: root.danger
+        available: root.available
+        hovered: root.interactive && ma.containsMouse
+        pressed: root.interactive && ma.pressed
+
+        // The bar sits at the screen edge with a few px of slack above it; a pill that
+        // shrank on press would visibly detach from its neighbours in a tight row.
+        scalesOnPress: false
+
+        Row {
+            id: row
+
+            anchors.centerIn: parent
+            spacing: Theme.gapTight
         }
     }
 

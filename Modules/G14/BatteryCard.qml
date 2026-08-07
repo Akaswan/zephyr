@@ -42,9 +42,8 @@ Card {
         columnSpacing: Theme.gapGroup
         rowSpacing: Theme.gapGroup
 
-        // Low charge is the one reading here that inverts -- warn and bad sit at the *bottom*
-        // of the range, not the top -- so it takes the heat thresholds against what is
-        // missing rather than against the level.
+        // Only the charge glyph carries the level colour; the value and meter retain
+        // their normal treatment so colour never makes a number harder to read.
         Stat {
             Layout.preferredWidth: 1
             icon: root.charging ? "battery_charging_full" : "battery_full"
@@ -52,8 +51,8 @@ Card {
             value: String(root.capacity)
             suffix: "%"
             ratio: root.capacity / 100
-            barColor: root.charging ? Theme.good : Theme.heat(100 - root.capacity, 75, 90)
-            valueColor: root.charging ? Theme.fg : Theme.heat(100 - root.capacity, 75, 90)
+            barColor: Theme.accent
+            valueColor: Theme.fg
         }
 
         Stat {

@@ -50,12 +50,14 @@ BarItem {
         width: 4
         height: 4
         radius: 2
+        // Awake and asleep separate by weight rather than by hue, for the same reason
+        // the icon above does: a green dot that is green almost all day is one more
+        // colour in the row and no information. Red still means the state the pill
+        // exists to warn about.
         color: {
             if (Mode.dgpuWasting)
                 return Theme.bad;
-            if (G14.dgpu.state === "active")
-                return Theme.warn;
-            return Theme.good;
+            return Theme.alpha(root.contentColor, G14.dgpu.state === "active" ? 1.0 : 0.35);
         }
 
         Behavior on color {

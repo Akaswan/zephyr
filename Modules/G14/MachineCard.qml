@@ -146,7 +146,7 @@ Card {
         Chip {
             Layout.alignment: Qt.AlignVCenter
             visible: root.gpu.present === true
-            available: GpuToggle.ignoring || root.gpu.driving_display !== true
+            available: GpuToggle.wired && (GpuToggle.ignoring || root.gpu.driving_display !== true)
             icon: GpuToggle.ignoring ? "developer_board" : "developer_board_off"
             label: GpuToggle.ignoring ? "Restore dGPU" : "Free dGPU"
             onClicked: GpuToggle.toggle()

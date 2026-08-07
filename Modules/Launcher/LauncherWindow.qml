@@ -20,7 +20,32 @@ import qs.Widgets
 PanelWindow {
     id: win
 
-    visible: Panels.launcherOpen
+    // The launcher is kept built between uses, but its layer surface still
+    // needs to remain mapped until its closing frames have painted.
+    readonly property bool shouldShow: Panels.launcherOpen
+    property bool rendered: false
+
+    visible: win.shouldShow || win.rendered
+
+    onShouldShowChanged: {
+        if (win.shouldShow) {
+            win.rendered = true;
+            retire.stop();
+        } else if (win.rendered) {
+            retire.restart();
+        }
+    }
+
+    Timer {
+        id: retire
+
+        interval: shell.exitMs
+        repeat: false
+        onTriggered: {
+            if (!win.shouldShow)
+                win.rendered = false;
+        }
+    }
 
     // Exclusive, unlike every other surface here, and this is the one place it is correct: the
     // launcher is *about* typing, it is opened deliberately, and there is nothing underneath it
@@ -30,9 +55,9 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    // Follows whichever output the shell was last used on rather than letting the compositor
-    // pick: a launcher that opens on the other monitor is a launcher you have to go and find.
-    screen: Panels.screen
+    // The open action snapshots niri's focused output. A launcher that opens on
+    // the other monitor is a launcher you have to go and find.
+    screen: Panels.launcherScreen
 
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -64,30 +89,31 @@ PanelWindow {
         width: Theme.launcherWidth
         height: body.implicitHeight + Theme.padPanel * 2
 
-        opacity: Panels.launcherOpen ? 1 : 0
-        scale: Panels.launcherOpen ? 1 : (Style.t.enterMode === "dissolve" ? Style.t.enterScale : 1)
-        y: Panels.launcherOpen ? 0 : (Style.t.enterMode === "float" ? Style.t.enterSlide : 0)
+        opacity: win.shouldShow ? 1 : 0
+        scale: win.shouldShow ? 1 : (Style.t.enterMode === "dissolve" ? Style.t.enterScale : 1)
+        y: win.shouldShow ? 0 : (Style.t.enterMode === "float" ? Style.t.enterSlide : 0)
 
         // Deliberately shorter than a drop panel's entrance even in Atmospheric. The style's
         // 950ms dissolve is its signature on a surface you *look at*; on a surface you type into
         // it is 950ms of not being able to see what you typed.
         readonly property int enterMs: Math.min(220, Style.t.animEnter)
+        readonly property int exitMs: Math.min(220, Style.t.animExit)
 
         Behavior on opacity {
             NumberAnimation {
-                duration: shell.enterMs
+                duration: win.shouldShow ? shell.enterMs : shell.exitMs
                 easing.type: Easing.OutCubic
             }
         }
         Behavior on scale {
             NumberAnimation {
-                duration: shell.enterMs
+                duration: win.shouldShow ? shell.enterMs : shell.exitMs
                 easing.type: Easing.OutCubic
             }
         }
         Behavior on y {
             NumberAnimation {
-                duration: shell.enterMs
+                duration: win.shouldShow ? shell.enterMs : shell.exitMs
                 easing.type: Easing.OutCubic
             }
         }

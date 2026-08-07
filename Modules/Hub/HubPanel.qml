@@ -12,48 +12,75 @@ import qs.Widgets
 // panel (SPEC §4.3) instead of becoming a third card here: a timeline with filtering and
 // per-app rules would have pushed this straight back into being a page.
 //
-// Neither column is top-aligned and the last card in each takes fillHeight, so both end
-// flush with the bottom of the panel. The two stacks are never the same natural height --
-// the totals move as accordions open -- and the alternative is a ragged column with a
-// strip of bare panel under it, which reads as a hole rather than as breathing room. The
-// slack lands *inside* the last card, where it looks like padding.
+// Cards keep their natural height and both stacks are pinned to their top edges. The
+// bottom spacers give the two columns equal height at rest without turning that slack into
+// stretched cards. The Hub opts out of DropPanel's fixed-height floor, so its shell ends
+// with the same panel inset below the cards as it has on the other three sides.
 DropPanel {
     panelId: "hub"
+    panelHeight: 0
 
     content: ColumnLayout {
+        id: content
+
         spacing: Theme.spaceCard
+
+        // ColumnLayout's implicit height includes any space a bottom spacer receives.
+        // Report the lower of the two real card stacks instead, so DropPanel ends with
+        // precisely its normal panel inset below the cards.
+        readonly property real panelContentHeight: columns.y + Math.max(leftColumn.cardsBottom,
+                                                                         rightColumn.cardsBottom)
 
         HeaderCard {}
 
         RowLayout {
+            id: columns
+
             Layout.fillWidth: true
-            Layout.fillHeight: true
             spacing: Theme.spaceCard
 
             // preferredWidth 1 on both is what makes them split the row evenly.
             // fillWidth alone distributes leftover space on top of differing implicit
             // widths, so the column with the longer network name would come out wider.
             ColumnLayout {
+                id: leftColumn
+
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 Layout.preferredWidth: 1
                 spacing: Theme.spaceCard
+
+                readonly property real cardsBottom: clipboardCard.y + clipboardCard.height
 
                 ConnectivityCard {}
                 AudioCard {}
 
                 ClipboardCard {
+                    id: clipboardCard
+                }
+
+                Item {
                     Layout.fillHeight: true
                 }
             }
 
             ColumnLayout {
+                id: rightColumn
+
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 Layout.preferredWidth: 1
                 spacing: Theme.spaceCard
+
+                readonly property real cardsBottom: systemCard.y + systemCard.height
 
                 ScreenCard {}
 
                 SystemCard {
+                    id: systemCard
+                }
+
+                Item {
                     Layout.fillHeight: true
                 }
             }

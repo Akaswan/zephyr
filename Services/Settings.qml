@@ -43,6 +43,14 @@ Singleton {
     readonly property string barPosition: root.data.barPosition ?? "top"
     readonly property var barModules: root.data.barModules ?? root.defaultBarModules
 
+    // Weather, which rides in the clock pill and fills the calendar panel's right
+    // column. The location is free text passed straight to wttr.in -- a city, a postcode,
+    // an airport code -- and empty means "geolocate by IP", which is the case that needs
+    // no setup at all.
+    readonly property bool weatherEnabled: root.data.weatherEnabled ?? true
+    readonly property string weatherLocation: root.data.weatherLocation ?? ""
+    readonly property string weatherUnits: root.data.weatherUnits ?? "imperial"
+
     // Theming (SPEC §4.13)
     readonly property string themeSource: root.data.themeSource ?? "wallpaper"  // wallpaper | manual | pinned
     readonly property string themeAlgo: root.data.themeAlgo ?? "vivid"

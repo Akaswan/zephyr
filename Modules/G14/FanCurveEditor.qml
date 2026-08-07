@@ -171,7 +171,7 @@ ColumnLayout {
                 width: plot.plotW
                 height: 1
                 y: plot.yFor(modelData)
-                color: Theme.alpha(Theme.fgDim, 0.14)
+                color: Theme.gridline
             }
         }
 

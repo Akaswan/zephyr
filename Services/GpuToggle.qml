@@ -26,10 +26,35 @@ import Quickshell.Io
 Singleton {
     id: root
 
-    readonly property string kdlPath: Quickshell.env("HOME") + "/.config/niri/zephyr-gpu.kdl"
+    // The file this service owns is whichever gpu kdl config.kdl actually
+    // includes -- not the one this build would prefer to write. Those drifted
+    // apart once already: the file was called ari-gpu.kdl under the previous
+    // shell, this build renamed it to zephyr-gpu.kdl, and the user's include
+    // stayed behind. Every free and restore then wrote a file niri never read,
+    // restarted the session, and changed nothing -- while `ignoring` went on
+    // reporting the contents of the orphaned file, so the panel offered to
+    // "Restore" a dGPU that had never left.
+    //
+    // Preference order, first one included wins; falls back to the current name
+    // so a fresh install still has a path to write once the include lands.
+    readonly property var kdlNames: ["zephyr-gpu.kdl", "ari-gpu.kdl"]
+    readonly property string kdlName: {
+        for (const name of root.kdlNames)
+            if (NiriConfig.includes.indexOf(name) >= 0)
+                return name;
+        return root.kdlNames[0];
+    }
+
+    readonly property string kdlPath: NiriConfig.dir + "/" + root.kdlName
+
+    // No include, no control: the writes would land somewhere niri does not look.
+    readonly property bool wired: NiriConfig.includes.indexOf(root.kdlName) >= 0
+
     readonly property string renderNode: "/dev/dri/renderD128"
 
-    readonly property bool ignoring: (kdlFile.text() ?? "").trim().length > 0
+    // Gated on `wired` as well as content, so an orphaned file left behind by an
+    // earlier include cannot make the shell believe the dGPU is freed.
+    readonly property bool ignoring: root.wired && (kdlFile.text() ?? "").trim().length > 0
 
     property bool _wasEligibleToFree: false
     property bool _wasEligibleToRestore: false
@@ -43,6 +68,11 @@ Singleton {
     }
 
     function _evaluate() {
+        // Offering a session restart that provably cannot free anything is worse
+        // than staying quiet; the machine card carries the reason instead.
+        if (!root.wired)
+            return;
+
         const drivingDisplay = G14.dgpu.driving_display === true;
         const onBattery = G14.battery.on_ac === false;
 
@@ -121,11 +151,15 @@ Singleton {
     // The manual versions, for the G14 panel's own control -- same writes, no
     // edge detection, because the user asked directly.
     function toggle() {
+        if (!root.wired)
+            return;
         if (root.ignoring)
             root.confirmRestore();
         else
             root.confirmFree();
     }
 
-    readonly property string status: root.ignoring ? "Freed (hidden from niri)" : Mode.dgpuState
+    // Names the broken setup rather than dropping the state line, matching how the
+    // Settings sidebar reports a missing include instead of failing silently.
+    readonly property string status: !root.wired ? Mode.dgpuState + " · niri include missing" : root.ignoring ? "Freed (hidden from niri)" : Mode.dgpuState
 }

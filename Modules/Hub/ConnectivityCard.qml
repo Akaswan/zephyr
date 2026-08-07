@@ -19,7 +19,9 @@ import qs.Widgets
 Card {
     id: root
 
-    icon: "wifi"
+    // The card header names whichever link is actually carrying traffic, the same
+    // ethernet-over-wifi priority StatusPill.qml uses in the bar.
+    icon: root.ethernetDevice?.connected ? "lan" : "wifi"
     title: "NETWORK"
 
     // "" | "wifi" | "ethernet" | "bluetooth" | "vpn"
@@ -31,7 +33,9 @@ Card {
 
     readonly property var devices: (Networking.devices?.values ?? []).filter(d => d)
     readonly property var wifiDevice: root.devices.find(d => d.type === DeviceType.Wifi) ?? null
-    readonly property var ethernetDevice: root.devices.find(d => d.type === DeviceType.Ethernet) ?? null
+    // `Wired`, not `Ethernet` -- see the same note in Modules/Bar/StatusPill.qml. With the
+    // wrong spelling this tile was permanently invisible.
+    readonly property var ethernetDevice: root.devices.find(d => d.type === DeviceType.Wired) ?? null
 
     readonly property var activeWifi: (root.wifiDevice?.networks?.values ?? []).find(n => n && n.connected) ?? null
 

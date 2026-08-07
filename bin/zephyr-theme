@@ -27,6 +27,7 @@ Usage:
     zephyr-theme render  --palette P [--mode dark|light] [--targets a,b,c]
     zephyr-theme apply   --out P [--image IMG --algo A | --accent '#rrggbb']
                          [--mode ...] [--targets ...]
+    zephyr-theme preview --image IMG [--mode dark|light]
     zephyr-theme targets            # list target ids, one per line
 """
 
@@ -128,6 +129,54 @@ def palette_from_image(image: str, algo: str) -> dict:
         raise SystemExit("palette-gen needs ImageMagick (`magick`) to read the wallpaper")
     pixels = pg.decode_image(Path(image))
     return pg.build_result(pixels, algo)
+
+
+def preview_from_image(image: str, mode: str) -> dict:
+    """Every algorithm's key colours for one image, in a single pass.
+
+    The Theme page offers six algorithms and used to name them and nothing else,
+    which asked the reader to pick between six words for a thing whose entire
+    output is colour. This is what fills those labels in.
+
+    One process for all six on purpose. The cost here is k-means over the sampled
+    pixels (~1s of pure Python), and the six algorithms only need *two* runs of it:
+    the four warmth variants are hue shifts of `vivid`'s seeds, so they reuse its
+    clusters, and only `merged` clusters differently. Six separate `palette` calls
+    would be six decodes and six k-means runs for the same answer.
+    """
+    pg = load_palette_gen()
+    if pg is None:
+        raise SystemExit(f"palette-gen not found at {PALETTE_GEN}")
+    if shutil.which("magick") is None:
+        raise SystemExit("palette-gen needs ImageMagick (`magick`) to read the wallpaper")
+
+    pixels = pg.decode_image(Path(image))
+    seeds = {}
+
+    def seeds_for(algo):
+        if algo in pg.WARMTH_VARIANTS:
+            base = seeds_for("vivid")
+            return pg.apply_warmth(*base, pg.WARMTH_VARIANTS[algo])
+        if algo not in seeds:
+            seeds[algo] = pg.extract_seeds(pixels, algo)[:3]
+        return seeds[algo]
+
+    algos = []
+    for algo in list(pg.ALGORITHMS) + list(pg.WARMTH_VARIANTS):
+        dark, light = pg.build_palette(*seeds_for(algo))
+        colors = dark if mode == "dark" else light
+        algos.append({
+            "algo": algo,
+            # The three seeds the algorithm actually chooses between, plus the
+            # ground they land on -- a swatch trio on a neutral is what the
+            # shell will look like, and the neutral moves with them.
+            "primary": colors["primary"],
+            "secondary": colors["secondary"],
+            "tertiary": colors["tertiary"],
+            "surface": colors["surface"],
+        })
+
+    return {"image": image, "mode": mode, "algos": algos}
 
 
 def palette_from_accent(hex_accent: str) -> dict:
@@ -283,7 +332,7 @@ def build(args) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(prog="zephyr-theme")
-    ap.add_argument("command", choices=["palette", "render", "apply", "targets"])
+    ap.add_argument("command", choices=["palette", "render", "apply", "targets", "preview"])
     ap.add_argument("--image")
     ap.add_argument("--accent")
     ap.add_argument("--algo", default="vivid")
@@ -296,6 +345,14 @@ def main() -> None:
     if args.command == "targets":
         for name in TARGETS:
             print(name)
+        return
+
+    if args.command == "preview":
+        if not args.image:
+            raise SystemExit("preview needs --image")
+        # stdout only: this one produces no palette and touches no target, so
+        # nothing on disk changes and the caller can throw the answer away.
+        print(json.dumps(preview_from_image(args.image, args.mode)))
         return
 
     if args.command == "render":

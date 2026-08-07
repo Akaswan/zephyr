@@ -509,21 +509,64 @@ Rectangle {
     radius: Theme.radiusCard * Style.t.radiusScale
     border.width: 0
     gradient: Gradient {
-        GradientStop { position: 0.0; color: Qt.alpha(Theme.surfaceContainer, 0.86) }
-        GradientStop { position: 1.0; color: Qt.alpha(Theme.surfaceVariant,   0.62) }
+        GradientStop { position: 0.0; color: Qt.alpha(Style.shade(base, 0.09), 0.84) }
+        GradientStop { position: 1.0; color: Qt.alpha(Style.shade(base, 0.09), 0.66) }
     }
 }
 ```
 
 ### Surface recipe
 
-| Role | Fill | Edge |
-|---|---|---|
-| Panel | `surfaceContainer` 0.86 → `surfaceVariant` 0.70 + frost | none |
-| Card | `surfaceContainer` 0.70 → 0.52 | none |
-| Control | `containerHigh` 0.62 → 0.44 | none |
-| Well | `surfaceVariant` 0.74, flat | none |
-| Row | `surfaceText` @ 5%, flat | none |
+Density is not separation. The first version of this table named a different
+palette role per level — `surfaceContainer` for a card, `containerHigh` for a
+control, `surfaceVariant` for a well — and that failed in practice, because the
+palette does not reliably contain those levels. A generated palette routinely
+emits `background`, `surface` and `surfaceDim` as the same colour and
+`containerHigh` equal to `surfaceContainer`, and `surfaceVariant` frequently
+does not exist at all (`Colors.qml` aliases it to container-high). Compositing a
+70%-alpha card over a panel *of the same source colour* returns the panel's
+colour, so a hub full of cards read as one flat sheet and a groove's unfilled
+track was invisible against the card holding it.
+
+So the levels are **derived, not named**: one base colour (`surfaceContainer`)
+and a signed step per role through `Style.shade()`, which moves a colour along
+the elevation ladder — lighter in dark mode, darker in light mode, the way
+Material's own container ladder inverts. Alpha keeps its two existing jobs, the
+user density and the grade falloff; the step carries the separation. The whole
+ladder scales with the Style page's **Separation** tweak
+(`atmospheric.separation`, default 1.0).
+
+| Role | Step | Fill | Edge |
+|---|---|---|---|
+| Panel | −0.05 → −0.12 | 0.76 → 0.62, + frost | none |
+| Card | +0.10 | 0.58 → 0.45 | none |
+| Well | +0.15 | 0.66, flat | none |
+| Control | +0.30 | 0.58 → 0.45 | none |
+| Row | — | `surfaceText` @ 7%, flat | none |
+
+Those alphas are **lower** than the ones this style shipped with before the steps
+existed, and that is the point. The first attempt at fixing the contrast kept
+separating by palette role and compensated by driving every surface toward opaque
+— which bought legible cards at the cost of the frosted translucency the style
+exists for. Separation and translucency are only in tension while the separation
+is being paid for in alpha. They still sit above Vitreous' (there is still no
+rim), and the well is still the densest of them.
+
+**Every role steps up. Recessed does not mean darker here.** The well is the
+surface that establishes this, and it took three attempts. Separating it by
+density alone left a groove's unfilled track at the colour of the card holding it
+— the flat-palette failure above. Separating it *downward* fixed the groove and
+broke something more basic: in a dark glass style every layer stacks by adding
+light, so a surface that subtracts it reads as a smudge or a hole punched through
+the glass rather than as an inset. The Hub's System card, six wells side by side,
+is where that looks worst and is the thing to check first after touching any of
+this.
+
+So the control/well pair separates on the two channels this section already names
+for it — the well is **flat** where the control has a falloff, and **denser**
+(0.66 against 0.58) — plus a shallower step. The control keeps the largest step
+of the four, which is what keeps it reading as the surface nearest you. Ordering,
+darkest to lightest: panel, card, well, control.
 
 ### Glow is the state channel
 

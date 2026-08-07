@@ -79,6 +79,23 @@ Item {
     // knows the answer -- see Widgets/Frost.qml for why it cannot be discovered from inside.
     property var screen: null
 
+    // Nothing of ours is behind this surface: it is alpha-composited straight onto the
+    // desktop. Only the bar's pills are like this -- Modules/Bar/Bar.qml gives the bar
+    // no background on purpose, so a pill is a Control with no panel and no card under
+    // it, while the identical Control inside the Hub has both.
+    //
+    // That is not a small difference, it is the whole difference. A Control fill is
+    // ~0.58 in Atmospheric, so a pill was showing 42% of the *raw* wallpaper where a
+    // panel shows 24% of a blurred, desaturated, dimmed one. On a warm wallpaper the bar
+    // came out warm and the panels came out neutral, and the bar read as a different
+    // shell rather than as the top of this one.
+    //
+    // So a floating surface lays down the Panel fill under its own, and stacks the way
+    // the same role does inside a panel. It is the missing layer, not a tint: the pill's
+    // own fill, its state channel and its rim are untouched, and what shows through is
+    // still the desktop -- just through the shell's own ground first.
+    property bool floating: false
+
     // `on` tints, it doesn't slab (§2.6). Solid accent is spent in four places
     // only -- a badge that is on, a switch track that is on, a segmented fill, a
     // slider fill -- and those four ask for it explicitly rather than getting it by
@@ -216,6 +233,47 @@ Item {
             radius: surf.effectiveRadius
             screen: surf.screen
             visible: surf.t.frost && surf.role === Surface.Role.Panel && Wallpaper.ready && surf.screen !== null
+        }
+
+        // ---- 1b: the ground ---------------------------------------------
+        // The panel that would have been under this surface if it were inside one --
+        // see `floating` above. A Panel never needs it: it *is* the ground.
+        //
+        // Behind a Loader rather than declared flat, because every Surface in the shell
+        // would otherwise carry two more idle rectangles and only the eight or so in the
+        // bar are floating. The two-rectangle split inside is the same one the fill uses
+        // below, and for the same reason.
+        Loader {
+            anchors.fill: parent
+            active: surf.floating && surf.role !== Surface.Role.Panel
+
+            sourceComponent: Item {
+                Rectangle {
+                    anchors.fill: parent
+                    visible: !surf.t.graded
+                    radius: surf.effectiveRadius
+                    antialiasing: true
+                    color: surf.t.panelTop
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: surf.t.graded
+                    radius: surf.effectiveRadius
+                    antialiasing: true
+
+                    gradient: Gradient {
+                        GradientStop {
+                            position: 0.0
+                            color: surf.t.panelTop
+                        }
+                        GradientStop {
+                            position: 1.0
+                            color: surf.t.panelBottom
+                        }
+                    }
+                }
+            }
         }
 
         // ---- 2: the fill ------------------------------------------------

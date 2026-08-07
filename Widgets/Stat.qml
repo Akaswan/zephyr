@@ -21,6 +21,7 @@ Item {
     // -1 means no bar at all, which is different from 0.
     property real ratio: -1
     property color barColor: Theme.accent
+    property color iconColor: Theme.fgDim
     property color valueColor: Theme.fg
 
     Layout.fillWidth: true
@@ -47,7 +48,7 @@ Item {
                 visible: root.icon !== ""
                 name: root.icon
                 size: 11
-                color: Theme.fgDim
+                color: root.iconColor
             }
 
             GroupLabel {

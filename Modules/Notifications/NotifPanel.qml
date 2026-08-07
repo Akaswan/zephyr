@@ -107,6 +107,8 @@ DropPanel {
                         boundsBehavior: Flickable.StopAtBounds
 
                         delegate: NotifRow {
+                            required property var modelData
+
                             width: ListView.view.width
                             entry: modelData
                         }

@@ -28,6 +28,12 @@ Singleton {
     readonly property string keyboardLayout: keyboardLayouts[keyboardLayoutIndex] ?? ""
 
     readonly property var focusedWindow: windows[focusedWindowId] ?? null
+    // A focused workspace always belongs to niri's focused output, including when
+    // there is no focused toplevel window. Keep the output name in compositor
+    // terms here, then resolve it to Quickshell's Screen object for surfaces.
+    readonly property var focusedWorkspace: root.workspaces.find(w => w.is_focused) ?? null
+    readonly property string focusedOutput: root.focusedWorkspace?.output ?? ""
+    readonly property var focusedScreen: Quickshell.screens.find(s => s.name === root.focusedOutput) ?? null
 
     // Workspaces on one output, in display order.
     function workspacesFor(outputName: string): var {

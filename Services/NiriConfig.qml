@@ -28,6 +28,26 @@ Singleton {
     // rewriting the user's hand-authored config.kdl.
     readonly property var sources: [mainConfig.text(), zephyrKdl.text()]
 
+    // Which files config.kdl actually pulls in, in include order, as written.
+    //
+    // GpuToggle needs this and nothing else does yet: that service owns a
+    // generated file, and writing the file niri *doesn't* include is a no-op that
+    // cannot be detected from the write side -- setText succeeds, the session
+    // restarts, and niri comes back having read a file nobody wrote. Commented
+    // includes are skipped, because config.kdl keeps DMS's as documentation.
+    readonly property var includes: {
+        const out = [];
+        for (const raw of (mainConfig.text() ?? "").split("\n")) {
+            const line = raw.trim();
+            if (line.startsWith("//"))
+                continue;
+            const hit = line.match(/^include\s+"([^"]+)"/);
+            if (hit)
+                out.push(hit[1]);
+        }
+        return out;
+    }
+
     // ---- geometry ----
     readonly property int gaps: _blockNumber("layout", "gaps") ?? 8
     readonly property int borderWidth: _nestedNumber("layout", "border", "width") ?? 1

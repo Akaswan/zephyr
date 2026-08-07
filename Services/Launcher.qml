@@ -163,7 +163,7 @@ Singleton {
         }
         scored.sort((a, b) => b.s - a.s);
 
-        for (const item of scored.slice(0, q ? 12 : 8)) {
+        for (const item of scored.slice(0, q ? 12 : 5)) {
             out.push({
                 kind: "app",
                 icon: item.entry.icon ?? "",
@@ -241,7 +241,7 @@ Singleton {
     function open() {
         root.query = "";
         root.selected = 0;
-        Panels.launcherOpen = true;
+        Panels.showLauncher();
     }
 
     function close() {

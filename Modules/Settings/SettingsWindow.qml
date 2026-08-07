@@ -18,15 +18,40 @@ import qs.Widgets
 PanelWindow {
     id: win
 
-    visible: Panels.settingsOpen
+    // Hold the layer surface until the exit motion has completed. Without this
+    // flag the close action unmaps the window before opacity can animate.
+    readonly property bool shouldShow: Panels.settingsOpen
+    property bool rendered: false
+
+    visible: win.shouldShow || win.rendered
+
+    onShouldShowChanged: {
+        if (win.shouldShow) {
+            win.rendered = true;
+            retire.stop();
+        } else if (win.rendered) {
+            retire.restart();
+        }
+    }
+
+    Timer {
+        id: retire
+
+        interval: shell.exitMs
+        repeat: false
+        onTriggered: {
+            if (!win.shouldShow)
+                win.rendered = false;
+        }
+    }
 
     WlrLayershell.namespace: "zephyr-settings"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    // Follows whichever output the shell was last used on rather than letting the compositor
-    // pick: a launcher that opens on the other monitor is a launcher you have to go and find.
-    screen: Panels.screen
+    // The open action snapshots niri's focused output, rather than inheriting
+    // the last drop-panel's screen.
+    screen: Panels.settingsScreen
 
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
@@ -103,27 +128,28 @@ PanelWindow {
         width: Theme.settingsWidth
         height: Theme.settingsHeight
 
-        opacity: Panels.settingsOpen ? 1 : 0
-        scale: Panels.settingsOpen ? 1 : 0.98
+        opacity: win.shouldShow ? 1 : 0
+        scale: win.shouldShow ? 1 : 0.98
 
         // Short even in Atmospheric. The style's slow dissolve is its signature on a surface you
         // glance at; on a destination you are about to work in, it is a wait.
         readonly property int enterMs: Math.min(240, Style.t.animEnter)
+        readonly property int exitMs: Math.min(220, Style.t.animExit)
 
         Behavior on opacity {
             NumberAnimation {
-                duration: shell.enterMs
+                duration: win.shouldShow ? shell.enterMs : shell.exitMs
                 easing.type: Easing.OutCubic
             }
         }
         Behavior on scale {
             NumberAnimation {
-                duration: shell.enterMs
+                duration: win.shouldShow ? shell.enterMs : shell.exitMs
                 easing.type: Easing.OutCubic
             }
         }
 
-        focus: Panels.settingsOpen
+        focus: win.shouldShow
         Keys.onEscapePressed: Panels.settingsOpen = false
 
         MouseArea {

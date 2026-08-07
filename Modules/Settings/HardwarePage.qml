@@ -146,7 +146,7 @@ ColumnLayout {
         visible: G14.lighting.slash !== null
         icon: "animation"
         label: "Slash ledbar"
-        sub: "The lid light strip — this SKU has no AniMe Matrix"
+        sub: "The lid light strip"
         on: root.conf.slashEnabled === true
         filled: false
         last: true

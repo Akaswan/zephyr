@@ -28,7 +28,10 @@ Item {
     signal expandToggled
 
     Layout.fillWidth: true
-    implicitHeight: 58
+    // Derive the tile from its three content rows. The old fixed 58px height was
+    // shorter than the icon, label, and value stack plus its two control insets,
+    // leaving only a few pixels below the value while the top kept its full pad.
+    implicitHeight: content.implicitHeight + Theme.padControl * 2
 
     Surface {
         id: surface
@@ -42,6 +45,8 @@ Item {
         pressed: body.pressed
 
         ColumnLayout {
+            id: content
+
             anchors.fill: parent
             anchors.margins: Theme.padControl
             spacing: 2

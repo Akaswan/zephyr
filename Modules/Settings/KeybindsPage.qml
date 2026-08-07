@@ -16,12 +16,18 @@ import qs.Widgets
 //
 // So this reads config.kdl and lists what is there. The second half is the part that is genuinely
 // useful and could not be found any other way: what the shell will answer if you bind a key to it.
-ColumnLayout {
+Flickable {
     id: root
 
     Layout.fillWidth: true
     Layout.fillHeight: true
-    spacing: Theme.spaceCard
+    implicitHeight: Math.min(contentHeight, Theme.settingsHeight - Theme.padPanel * 4)
+    contentWidth: width
+    contentHeight: layout.implicitHeight
+    clip: true
+    flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
+    acceptedButtons: Qt.LeftButton
 
     FileView {
         id: config
@@ -126,83 +132,90 @@ ColumnLayout {
         }
     ]
 
-    GroupLabel {
-        text: "Shell actions"
-    }
+    ColumnLayout {
+        id: layout
 
-    Note {
-        text: "Bind these in niri's own binds block: spawn \"qs\" \"-c\" \"zephyr\" \"ipc\" \"call\" \"shell\" \"<action>\". The compositor owns the keymap; a layer surface only gets keys while it holds focus, and these deliberately don't."
-    }
+        width: root.width
+        spacing: Theme.spaceCard
 
-    Repeater {
-        model: root.shellCalls
-
-        delegate: ListRow {
-            required property var modelData
-            required property int index
-
-            icon: "terminal"
-            label: "shell " + modelData.call
-            sub: modelData.what
-            interactive: false
-            filled: false
-            last: index === root.shellCalls.length - 1
+        GroupLabel {
+            text: "Shell actions"
         }
-    }
 
-    GroupLabel {
-        Layout.topMargin: Theme.gapGroup
-        text: "Your niri binds"
-    }
+        Note {
+            text: "Bind these in niri's own binds block: spawn \"qs\" \"-c\" \"zephyr\" \"ipc\" \"call\" \"shell\" \"<action>\". The compositor owns the keymap; a layer surface only gets keys while it holds focus, and these deliberately don't."
+        }
 
-    // Capped, and it says so. niri's binds block on this machine is long, and a settings page is not
-    // where anyone reads all of it.
-    Repeater {
-        model: root.binds.slice(0, 40)
+        Repeater {
+            model: root.shellCalls
 
-        delegate: RowLayout {
-            required property var modelData
+            delegate: ListRow {
+                required property var modelData
+                required property int index
 
-            Layout.fillWidth: true
-            spacing: Theme.gapGroup
-
-            Text {
-                Layout.preferredWidth: 190
-                text: modelData.keys.replace(/\+/g, " + ")
-                color: Theme.accent
-                font.family: Theme.monoFamily
-                font.pixelSize: Theme.textMeta
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
+                icon: "terminal"
+                label: "shell " + modelData.call
+                sub: modelData.what
+                interactive: false
+                filled: false
+                last: index === root.shellCalls.length - 1
             }
+        }
 
-            Text {
+        GroupLabel {
+            Layout.topMargin: Theme.gapGroup
+            text: "Your niri binds"
+        }
+
+        // Capped, and it says so. niri's binds block on this machine is long, and a settings page is not
+        // where anyone reads all of it.
+        Repeater {
+            model: root.binds.slice(0, 40)
+
+            delegate: RowLayout {
+                required property var modelData
+
                 Layout.fillWidth: true
-                text: modelData.action
-                color: Theme.fgDim
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.textMeta
-                elide: Text.ElideRight
+                spacing: Theme.gapGroup
+
+                Text {
+                    Layout.preferredWidth: 190
+                    text: modelData.keys.replace(/\+/g, " + ")
+                    color: Theme.accent
+                    font.family: Theme.monoFamily
+                    font.pixelSize: Theme.textMeta
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: modelData.action
+                    color: Theme.fgDim
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.textMeta
+                    elide: Text.ElideRight
+                }
             }
         }
-    }
 
-    Note {
-        visible: root.binds.length > 40
-        text: "+" + (root.binds.length - 40) + " more in config.kdl"
-    }
+        Note {
+            visible: root.binds.length > 40
+            text: "+" + (root.binds.length - 40) + " more in config.kdl"
+        }
 
-    Note {
-        visible: root.binds.length === 0
-        centered: true
-        text: "Couldn't read a binds block out of config.kdl"
-    }
+        Note {
+            visible: root.binds.length === 0
+            centered: true
+            text: "Couldn't read a binds block out of config.kdl"
+        }
 
-    Item {
-        Layout.fillHeight: true
-    }
+        Item {
+            Layout.fillHeight: true
+        }
 
-    Note {
-        text: "Read-only. Binds stay in the file you maintain them in — Zephyr only ever writes zephyr.kdl."
+        Note {
+            text: "Read-only. Binds stay in the file you maintain them in — Zephyr only ever writes zephyr.kdl."
+        }
     }
 }

@@ -26,6 +26,17 @@ Singleton {
     readonly property int barGap: NiriConfig.gaps
     readonly property int barSideInset: NiriConfig.gaps
 
+    // A glyph and its value are one compact readout, tighter than the spacing
+    // between independent bar indicators.
+    readonly property int barReadoutGap: 2
+
+    // The separator between two readouts that share one pill or one glance line --
+    // date · time, profile · vitals, hostname · uptime. Punctuation, so it is dimmer
+    // than the text on either side of it; a dot at full strength reads as a bullet
+    // list. Drawn by Widgets/Dot.qml and sized only here.
+    readonly property int dotSize: 3
+    readonly property real dotAlpha: 0.55
+
     // niri lays windows out below the exclusive zone and then adds its own
     // `gaps` on top. Stopping the zone one gap short of the bar's bottom edge
     // is what makes the space above and below it come out equal.
@@ -50,6 +61,14 @@ Singleton {
     readonly property int panelWidth: 680
     readonly property int panelHeight: 550
 
+    // The media panel is the one that opts out of the shared width, as it already
+    // opts out of the shared height by sizing to its content. It holds a single
+    // track: at 680 the title, the scrubber and the volume groove were all short
+    // runs of content stretched across a sheet built for two columns of cards, and
+    // a sheet that is mostly empty reads as a panel that failed to load rather
+    // than as a compact one.
+    readonly property int mediaPanelWidth: 440
+
     // Settings is a destination rather than a glance surface, so it is the one
     // window that does not share the drop-panel geometry.
     readonly property int settingsWidth: 940
@@ -67,6 +86,42 @@ Singleton {
     readonly property int padWell: 8        // a well's edge -> its own content
     readonly property int gapGroup: 8       // controls packed into one group
     readonly property int gapTight: 6       // items inside a header or a chip
+
+    // The fan history traces in the G14 panel. Chart geometry, not a style treatment:
+    // all three visual styles draw the same trace at the same size.
+    readonly property int fanRowMinimumHeight: 54   // one fan: its readout beside its trace
+    readonly property int fanTraceMinimumHeight: 30 // the trace alone, inside that row
+    readonly property int fanReadoutWidth: 76       // label/value column, so all three traces start on one line
+    readonly property int fanTraceThickness: 2      // a data line, same weight as the fan curve's
+    readonly property int fanTraceDotSize: 5        // the marker on the newest sample
+
+    // The area under a trace. A wash rather than a fill: it tells the eye which side of
+    // the line is "amount" without competing with the line for attention.
+    readonly property real fanTraceWashTop: 0.17
+    readonly property real fanTraceWashBottom: 0.02
+
+    // The audio spectrum in the media panel. Chart geometry for the same reason the fan
+    // traces are: what a spectrum looks like is not a style decision, and a band that
+    // changed its bar width per style would read as three different instruments.
+    readonly property int spectrumHeight: 42        // the band inside its own well
+    readonly property int spectrumBarGap: 3         // between adjacent bars
+    readonly property int spectrumBarMinimum: 2     // silence still draws a floor, not nothing
+
+    // Each bar is lighter at its foot than at its cap, so a wall of full-height bars still
+    // reads as a row of bars rather than as one filled block.
+    readonly property real spectrumFootAlpha: 0.45
+
+    // The wallpaper preview strip at the top of Settings > Theme. Here for the same
+    // reason the chart geometry above is: a thumbnail's size and aspect are a
+    // property of the thing being previewed -- a screen -- not of the visual style,
+    // and a preview that changed shape per style would stop reading as a screen.
+    // 16:10, because the panel this shell was built on is.
+    readonly property int wallpaperTileWidth: 132
+    readonly property int wallpaperTileHeight: 82
+
+    // The frame the tile's own Surface shows around its preview: what carries hover,
+    // selection and (in Atmospheric) the glow, without tinting the photograph.
+    readonly property int wallpaperTileInset: 3
 
     // ---- radius, by size class not nesting depth ------------------------
     // Derived from niri's own corner-radius so the shell agrees with the
@@ -119,8 +174,26 @@ Singleton {
     readonly property color outline: Colors.outline
 
     readonly property color good: Colors.ansi(2, "#a6da95")
+    // The resting step of live thermal readouts. Surface text feels quiet and
+    // native to the pill, leaving colour for heat instead of adding a cold hue.
+    readonly property color cool: fg
     readonly property color warn: Colors.ansi(3, "#eed49f")
+    readonly property color warm: Colors.ansi(11, "#f5a97f")
     readonly property color bad: Colors.error
+
+    // Charge is reassuring above half, worth watching below it, and urgent below
+    // one fifth. Keep this rule here so every battery reads identically, whether it
+    // belongs to the laptop or a connected Bluetooth device.
+    readonly property int batteryGoodAt: 50
+    readonly property int batteryWarnAt: 20
+
+    function batteryColor(percent: real): color {
+        if (percent >= batteryGoodAt)
+            return good;
+        if (percent >= batteryWarnAt)
+            return warn;
+        return bad;
+    }
 
     // Re-alpha a palette colour without hardcoding its channels at the call
     // site. Reading the argument inside the binding is what keeps derived
@@ -142,12 +215,74 @@ Singleton {
         return accent;
     }
 
+    // CPU temperature is worth one more step than a general heat reading: white
+    // is cool, then yellow is warm, orange needs attention, and red is hot.
+    readonly property int cpuWarnAt: 70
+    readonly property int cpuHotAt: 80
+    readonly property int cpuCriticalAt: 85
+
+    function cpuTemperatureColor(celsius: real): color {
+        if (celsius >= cpuCriticalAt)
+            return bad;
+        if (celsius >= cpuHotAt)
+            return warm;
+        if (celsius >= cpuWarnAt)
+            return warn;
+        return cool;
+    }
+
+    // A fan's ladder in absolute rpm, for the one place that has no ceiling to
+    // compare against. Inside the G14 panel a fan is judged against its own
+    // session peak (Theme.heat of rpm/peak), which is the better measure when the
+    // chart beside it shows that peak -- but the bar has one number and no
+    // context, so it needs thresholds in the unit the reader sees. Four steps,
+    // so the fan and the thermometer next to it share the same white-to-red
+    // rhythm rather than looking like two different kinds of reading.
+    //
+    // The steps are what the fans sound like on this machine, not a fraction of
+    // some maximum: inaudible under 3k, audible from there, loud past 4.5k, and
+    // 6k is roughly the top of what the G14 will do.
+    readonly property int fanAudibleAt: 3000
+    readonly property int fanLoudAt: 4500
+    readonly property int fanMaxAt: 6000
+
+    function fanColor(rpm: real): color {
+        if (rpm >= fanMaxAt)
+            return bad;
+        if (rpm >= fanLoudAt)
+            return warm;
+        if (rpm >= fanAudibleAt)
+            return warn;
+        return cool;
+    }
+
+    // The bar's version of the battery ladder, and the reason it needs its own: a
+    // green battery at 85% is the answer to a question nobody asked, and it put a
+    // fourth unrelated hue in the row. Charge in the bar therefore stays neutral
+    // while it is fine and only climbs the ladder once it is not. Battery cards
+    // keep the full ladder -- a readout you went looking for should answer in
+    // colour.
+    //
+    // Temperature and fan speed deliberately do *not* have a version of this any
+    // more. They are the two values in the bar that move on their own all day, and
+    // watching them travel white -> yellow -> orange -> red is the point of having
+    // them there; a thermometer that is neutral until 70 C tells you nothing about
+    // the ten degrees it just climbed.
+    function batteryAlert(percent: real, normal: color): color {
+        return percent >= batteryGoodAt ? normal : batteryColor(percent);
+    }
+
     // The unfilled part of a read-only gauge -- a stat's ratio bar, a Meter.
     // Deliberately not the Well tone even though a gauge is recessed: these are
     // hairlines drawn *inside* surfaces that are themselves recessed, so they
     // need a scrim that darkens whatever it lands on rather than a tone that
     // matches its own ground and disappears.
     readonly property color gauge: alpha(fgDim, 0.20)
+
+    // A plot's gridlines, one step below the gauge scrim on purpose: a grid is a
+    // reference the eye should find when it goes looking for it, not a value being
+    // displayed. The baseline of a plot is the gauge tone; the lines above it are these.
+    readonly property color gridline: alpha(fgDim, 0.13)
 
     // One idle fill for every round chip in the shell -- badges, icon buttons,
     // secondary pills -- so an "off" chip looks identical at 20px and at 40px.

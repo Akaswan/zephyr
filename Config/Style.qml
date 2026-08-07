@@ -48,6 +48,59 @@ Singleton {
         return root.a(c, Math.max(0.02, Math.min(1, v * k)));
     }
 
+    // Move a colour one step along the elevation ladder, keeping its alpha. Positive
+    // `k` is *raised* (nearer the viewer), negative is *recessed* -- which means
+    // lighter/darker in dark mode and the reverse in light mode, matching how
+    // Material's own container ladder inverts.
+    //
+    // This exists because the palette cannot be trusted to supply a ladder. A
+    // generated palette routinely emits `surface`, `surface_dim` and `background` as
+    // the *same* colour and `surface_container_high` equal to `surface_container`,
+    // and `surface_variant` is often absent entirely (Colors.qml aliases it to
+    // container-high). A recipe that separates Panel from Card by naming two
+    // different palette roles then separates them by nothing at all: alpha-compositing
+    // one over the other with the same source colour returns the colour underneath.
+    // Deriving the steps arithmetically off one base guarantees the separation
+    // regardless of how flat the palette is.
+    function shade(c: color, k: real): color {
+        const toward = ((k >= 0) === Colors.dark) ? 1.0 : 0.0;
+        const m = Math.max(0, Math.min(1, Math.abs(k)));
+        return Qt.rgba(c.r + (toward - c.r) * m, c.g + (toward - c.g) * m, c.b + (toward - c.b) * m, c.a);
+    }
+
+    // Scale a colour down until it is dark enough to build a ladder on top of, and the
+    // companion to `shade` above: that one guarantees the steps exist, this one
+    // guarantees there is room above the bottom rung for them.
+    //
+    // palette-gen derives the container roles from the wallpaper, and a bright wallpaper
+    // produces a *dark-mode* container that is not dark. This machine's is `#444d5d` --
+    // roughly twice the luminance of the first-run fallback `#242739`. A style whose
+    // roles all step upward from that anchor lands its raised ones in mid-grey, and a bar
+    // pill is the worst case of it: a Control alpha-composited straight onto the
+    // wallpaper with no panel behind it, ending up *lighter* than the wallpaper it sits
+    // on and holding `#d7dbe3` text at 3.7:1.
+    //
+    // Hue is preserved -- this scales the channels rather than mixing toward black, so a
+    // wallpaper-tinted palette stays tinted. `darkness` is a continuous user-facing amount:
+    // 0 leaves the palette untouched and 1 makes its ground black. Unlike the old luminance
+    // ceiling, every value has an effect even when a generated palette starts out very dark.
+    // Light mode is left alone entirely: its light palette is the intended ground.
+    function ground(c: color, darkness: real): color {
+        if (!Colors.dark)
+            return c;
+        return root.shade(c, -Math.max(0, Math.min(1, darkness)));
+    }
+
+    // `darkness` was the first version of the control, where it represented a luminance
+    // ceiling. Keep it as a fallback so a setting saved before the continuous slider existed
+    // does not turn almost black after an update. New changes write `darkTint`; Reset clears
+    // both keys with the rest of the selected style's tweaks.
+    function darkTint(style: string): real {
+        const oldValue = Settings.tweak(style, "darkness", 0.88);
+        const value = Settings.tweak(style, "darkTint", oldValue * (0.60 / 0.88));
+        return Math.max(0, Math.min(1, value));
+    }
+
     // Persisted by Settings (SPEC §4.17). Atmospheric is the default for this
     // build: it is the style being designed, and DESIGN.md's cost ordering
     // makes it the one that needs looking at to be judged.
@@ -110,6 +163,13 @@ Singleton {
         readonly property real motionK: Settings.tweak("architectural", "motion", 1.00)
         readonly property real hoverK: Settings.tweak("architectural", "hover", 1.00)
 
+        // In dark mode, palette-generated surfaces are darkened by this amount before their
+        // alpha is applied. This is deliberately independent from density: a darker tint
+        // improves the ground beneath text without making the surface more opaque.
+        readonly property real darkK: root.darkTint("architectural")
+        readonly property color panelGround: root.ground(Colors.surfaceVariant, darkK)
+        readonly property color cardGround: root.ground(Colors.surface, darkK)
+
         // Fill, per role. `*Bottom` is only read when `graded` is true, but
         // every style declares it -- DESIGN.md §10: a property one style needs
         // gets a neutral default in all of them.
@@ -117,13 +177,13 @@ Singleton {
         // The three `transparent` tokens stay literal rather than going through
         // `ad`: re-alphaing transparent yields transparent *black*, so a density
         // slider applied to them would paint in a fill that is meant not to exist.
-        readonly property color panelTop: root.ad(Colors.surfaceVariant, 0.96, dens)
+        readonly property color panelTop: root.ad(panelGround, 0.96, dens)
         readonly property color panelBottom: panelTop
-        readonly property color cardTop: root.ad(Colors.surface, 0.94, dens)
+        readonly property color cardTop: root.ad(cardGround, 0.94, dens)
         readonly property color cardBottom: cardTop
         readonly property color controlTop: "transparent"      // the border *is* the control
         readonly property color controlBottom: "transparent"
-        readonly property color wellFill: root.ad(Colors.surfaceVariant, 0.30, dens)
+        readonly property color wellFill: root.ad(panelGround, 0.30, dens)
         readonly property color rowFill: "transparent"
 
         // Edges. A rim alpha of 0 means the style draws no border at all -- which is
@@ -187,20 +247,27 @@ Singleton {
         readonly property real motionK: Settings.tweak("vitreous", "motion", 1.00)
         readonly property real hoverK: Settings.tweak("vitreous", "hover", 1.00)
 
+        // See Architectural's darkK. Glass still shows the wallpaper through its alpha;
+        // this only gives that glass a darker palette-tinted ground to start from.
+        readonly property real darkK: root.darkTint("vitreous")
+        readonly property color panelGround: root.ground(Colors.surfaceContainer, darkK)
+        readonly property color cardGround: root.ground(Colors.surfaceVariant, darkK)
+        readonly property color controlGround: root.ground(Colors.surfaceContainerHigh, darkK)
+
         // Read by Widgets/Frost.qml. blur is the MultiEffect's blurMax in px; dim is
         // fed to its brightness as a negative, since frost darkens and a "dim" that
         // brightened at higher numbers would be a slider that lies.
         readonly property int frostBlur: Settings.tweak("vitreous", "frostBlur", 32)
         readonly property real frostDim: Settings.tweak("vitreous", "frostDim", 0.12)
 
-        readonly property color panelTop: root.ad(Colors.surfaceContainer, 0.62, dens)
+        readonly property color panelTop: root.ad(panelGround, 0.62, dens)
         readonly property color panelBottom: panelTop
-        readonly property color cardTop: root.ad(Colors.surfaceVariant, 0.46, dens)
+        readonly property color cardTop: root.ad(cardGround, 0.46, dens)
         readonly property color cardBottom: cardTop
-        readonly property color controlTop: root.ad(Colors.surfaceContainerHigh, 0.55, dens)
+        readonly property color controlTop: root.ad(controlGround, 0.55, dens)
         readonly property color controlBottom: controlTop
-        readonly property color wellFill: root.ad(Colors.surfaceVariant, 0.62, dens)
-        readonly property color rowFill: root.ad(Colors.surfaceContainerHigh, 0.28, dens)
+        readonly property color wellFill: root.ad(cardGround, 0.62, dens)
+        readonly property color rowFill: root.ad(controlGround, 0.28, dens)
 
         // blurBorderOpacity, a real Settings value rather than a constant. In
         // light mode the rim switches source colour (see Colors.rim) because an
@@ -263,6 +330,10 @@ Singleton {
         readonly property real hoverK: Settings.tweak("atmospheric", "hover", 1.00)
         readonly property real glowK: Settings.tweak("atmospheric", "glow", 1.00)
 
+        // Same dark-mode grounding as the other styles. The default is a 60% channel
+        // reduction, close to the prior ground on the bright palette this was built against.
+        readonly property real darkK: root.darkTint("atmospheric")
+
         // How much of the top-to-bottom alpha falloff to keep. 1.0 is the design's
         // own drop; 0 flattens every gradient to its top stop, which is the closest
         // this style comes to Vitreous without leaving it. Not a rim substitute --
@@ -270,24 +341,73 @@ Singleton {
         // above.
         readonly property real gradeK: Settings.tweak("atmospheric", "grade", 1.00)
 
+        // How far apart the five roles sit on the elevation ladder below. The one
+        // number that answers "I cannot tell a card from the panel it is in": at 0
+        // every role collapses onto the same base colour and only the grade and the
+        // glow are left to separate anything, which is what the style looked like
+        // when it named palette roles instead of deriving them. Scales all four
+        // steps together, for the same reason the motion and glow multipliers do --
+        // panel < card < control and well below all three is the ordering the style
+        // is read by, and per-role separation sliders let one drag invert it.
+        readonly property real sepK: Settings.tweak("atmospheric", "separation", 1.00)
+
         // Read by Widgets/Frost.qml -- see the vitreous block.
         readonly property int frostBlur: Settings.tweak("atmospheric", "frostBlur", 32)
         readonly property real frostDim: Settings.tweak("atmospheric", "frostDim", 0.12)
 
-        readonly property color panelTop: root.ad(Colors.surfaceContainer, 0.86, dens)
-        readonly property color panelBottom: root.ad(Colors.surfaceVariant, 0.86 - 0.16 * gradeK, dens)
-        readonly property color cardTop: root.ad(Colors.surfaceContainer, 0.70, dens)
-        readonly property color cardBottom: root.ad(Colors.surfaceContainer, 0.70 - 0.18 * gradeK, dens)
-        readonly property color controlTop: root.ad(Colors.surfaceContainerHigh, 0.62, dens)
-        readonly property color controlBottom: root.ad(Colors.surfaceContainerHigh, 0.62 - 0.18 * gradeK, dens)
+        // One base colour, four derived steps -- see root.shade for why this is not
+        // four palette roles. Alpha still carries the density and the grade; the
+        // ladder carries the separation. Those two jobs were conflated before, and
+        // "denser" cannot separate a surface from a surface of its own colour.
+        //
+        // Because the step now does the separating, these alphas sit BELOW where the
+        // style started rather than above: the first pass at this bought its contrast
+        // by driving every surface toward opaque, which is exactly the frosted-glass
+        // translucency this style is for. Separation and translucency are only in
+        // tension while separation is being paid for in alpha. They still stay denser
+        // than Vitreous' (DESIGN.md §6, and the reason is still that there is no rim),
+        // and the well is still the densest of them.
+        // Through `root.ground` rather than straight off the palette -- see that function
+        // for the whole reason, which is that a bright wallpaper hands back a dark-mode
+        // container light enough that everything stepping up from it lands in mid-grey.
+        // The darkness setting changes the ground rather than its alpha, so the frosted-glass
+        // translucency is untouched. That
+        // matters: the fix for "I cannot read the bar" is a darker fill, never a denser
+        // one, and the two get confused every time.
+        readonly property color base: root.ground(Colors.surfaceContainer, darkK)
 
-        // A well is flat and slightly denser than the control next to it. Get
-        // this backwards -- a lit well, a flat control -- and the whole panel
-        // reads as inert (DESIGN.md §6, "Affordance without edges"). Which is why
-        // the grade multiplier does not reach these two: a well being flat is the
-        // design, not a falloff of zero.
-        readonly property color wellFill: root.ad(Colors.surfaceVariant, 0.74, dens)
-        readonly property color rowFill: root.ad(Colors.surfaceText, 0.05, dens)
+        readonly property color panelTop: root.ad(root.shade(base, -0.05 * sepK), 0.76, dens)
+        readonly property color panelBottom: root.ad(root.shade(base, -0.12 * sepK), 0.76 - 0.14 * gradeK, dens)
+        readonly property color cardTop: root.ad(root.shade(base, 0.10 * sepK), 0.58, dens)
+        readonly property color cardBottom: root.ad(root.shade(base, 0.10 * sepK), 0.58 - 0.13 * gradeK, dens)
+
+        // 0.20, not the 0.30 this started at. A step is a fraction of the headroom
+        // *above* the ground, so lowering the ground already widens every step in
+        // absolute terms -- keeping 0.30 on top of that put the raised role right back
+        // where it was. Control still takes the biggest step of the four and so still
+        // reads as the thing nearest you.
+        readonly property color controlTop: root.ad(root.shade(base, 0.20 * sepK), 0.58, dens)
+        readonly property color controlBottom: root.ad(root.shade(base, 0.20 * sepK), 0.58 - 0.13 * gradeK, dens)
+
+        // A well is flat and denser than the control next to it, and it goes UP the
+        // ladder like everything else -- recessed here does not mean darker.
+        //
+        // This is the one that took three tries. Separating a well by density alone
+        // left a groove's unfilled track at the colour of the card holding it, so the
+        // accent fill was the only visible part of a slider. Separating it downward
+        // fixed that and produced the opposite complaint, correctly: in a dark glass
+        // style every layer stacks by *adding* light, so a surface that subtracts it
+        // reads as a smudge or a hole punched through the glass rather than as an
+        // inset -- and the Hub's System card puts six of them side by side, which is
+        // where it looks worst.
+        //
+        // So the §6 control/well pair separates on the two channels §6 actually names
+        // for it -- the well is flat where the control has a falloff, and denser --
+        // plus a shallower step up. The control keeps the biggest step of the four, so
+        // it still reads as the thing nearest you. The grade multiplier does not reach
+        // this token: flat is the design, not a falloff of zero.
+        readonly property color wellFill: root.ad(root.shade(base, 0.15 * sepK), 0.66, dens)
+        readonly property color rowFill: root.ad(Colors.surfaceText, 0.07, dens)
 
         // No borders. Anywhere. This is the style's defining constraint, not a
         // tuning value -- do not put a rim back to solve a legibility problem

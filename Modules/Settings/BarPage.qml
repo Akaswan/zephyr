@@ -11,12 +11,18 @@ import qs.Widgets
 // per-group order plus which group each module is in -- a drag-and-drop surface with three drop
 // targets. Left out of this pass deliberately rather than half-built, and said here rather than left
 // as a gap someone has to discover.
-ColumnLayout {
+Flickable {
     id: root
 
     Layout.fillWidth: true
     Layout.fillHeight: true
-    spacing: Theme.spaceCard
+    implicitHeight: Math.min(contentHeight, Theme.settingsHeight - Theme.padPanel * 4)
+    contentWidth: width
+    contentHeight: layout.implicitHeight
+    clip: true
+    flickableDirection: Flickable.VerticalFlick
+    boundsBehavior: Flickable.StopAtBounds
+    acceptedButtons: Qt.LeftButton
 
     readonly property var modules: [
         {
@@ -81,63 +87,135 @@ ColumnLayout {
         }
     ]
 
-    GroupLabel {
-        text: "Position"
-    }
+    ColumnLayout {
+        id: layout
 
-    Segmented {
-        options: [
-            {
-                label: "Top",
-                value: "top"
-            },
-            {
-                label: "Bottom",
-                value: "bottom"
+        width: root.width
+        spacing: Theme.spaceCard
+
+        GroupLabel {
+            text: "Position"
+        }
+
+        Segmented {
+            options: [
+                {
+                    label: "Top",
+                    value: "top"
+                },
+                {
+                    label: "Bottom",
+                    value: "bottom"
+                }
+            ]
+            current: Settings.barPosition
+            onSelected: value => Settings.set("barPosition", value)
+        }
+
+        GroupLabel {
+            Layout.topMargin: Theme.gapGroup
+            text: "Modules"
+        }
+
+        Repeater {
+            model: root.modules
+
+            delegate: ListRow {
+                id: mod
+                required property var modelData
+                required property int index
+
+                readonly property bool shown: Settings.barModules[mod.modelData.key] !== false
+
+                icon: mod.modelData.icon
+                label: mod.modelData.label
+                sub: mod.modelData.group
+                on: mod.shown
+                filled: false
+                last: mod.index === root.modules.length - 1
+
+                onClicked: Settings.setIn("barModules", mod.modelData.key, !mod.shown)
+
+                trailing: [
+                    Toggle {
+                        checked: mod.shown
+                        onToggled: Settings.setIn("barModules", mod.modelData.key, !mod.shown)
+                    }
+                ]
             }
-        ]
-        current: Settings.barPosition
-        onSelected: value => Settings.set("barPosition", value)
-    }
+        }
 
-    GroupLabel {
-        Layout.topMargin: Theme.gapGroup
-        text: "Modules"
-    }
+        // Weather belongs to the clock pill rather than to a module of its own, so its
+        // settings live under the module list rather than getting a page nobody would
+        // think to look in.
+        GroupLabel {
+            Layout.topMargin: Theme.gapGroup
+            text: "Weather"
+        }
 
-    Repeater {
-        model: root.modules
+        ListRow {
+            id: weatherRow
 
-        delegate: ListRow {
-            id: mod
-            required property var modelData
-            required property int index
-
-            readonly property bool shown: Settings.barModules[mod.modelData.key] !== false
-
-            icon: mod.modelData.icon
-            label: mod.modelData.label
-            sub: mod.modelData.group
-            on: mod.shown
+            icon: "partly_cloudy_day"
+            label: "Show weather"
+            sub: "In the clock pill and the calendar panel"
+            on: Settings.weatherEnabled
             filled: false
-            last: mod.index === root.modules.length - 1
 
-            onClicked: Settings.setIn("barModules", mod.modelData.key, !mod.shown)
+            onClicked: Settings.set("weatherEnabled", !Settings.weatherEnabled)
 
             trailing: [
                 Toggle {
-                    checked: mod.shown
-                    onToggled: Settings.setIn("barModules", mod.modelData.key, !mod.shown)
+                    checked: Settings.weatherEnabled
+                    onToggled: Settings.set("weatherEnabled", !Settings.weatherEnabled)
                 }
             ]
         }
-    }
 
-    Item {
-        Layout.fillHeight: true
-    }
+        Segmented {
+            available: Settings.weatherEnabled
+            options: [
+                {
+                    label: "°C",
+                    value: "metric"
+                },
+                {
+                    label: "°F",
+                    value: "imperial"
+                }
+            ]
+            current: Settings.weatherUnits
+            onSelected: value => Settings.set("weatherUnits", value)
+        }
 
-    Note {
-        text: "Ordering isn't editable yet — the bar is three anchored groups rather than one list, so reordering means moving modules between groups too."
+        // Committed on Enter rather than per keystroke: every change to this field is a
+        // network request, and typing "San Francisco" one letter at a time is thirteen of
+        // them against an endpoint that rate-limits.
+        Field {
+            id: locationField
+
+            icon: "location_on"
+            available: Settings.weatherEnabled
+            placeholder: "Detect from network"
+            text: Settings.weatherLocation
+
+            onAccepted: Settings.set("weatherLocation", locationField.text.trim())
+
+            // No Panels.wantKeyboard here, unlike the Hub's fields: the Settings window
+            // takes WlrKeyboardFocus.Exclusive for its whole lifetime, so the claim list
+            // that arbitrates focus for the drop-panels has nothing to say about it.
+        }
+
+        Note {
+            text: Weather.error ? Weather.error : (Weather.place ? "Reporting for " + Weather.place + "." : "A city, a postcode or an airport code. Leave it empty to geolocate by IP.")
+        }
+
+        Item {
+            Layout.fillHeight: true
+        }
+
+        Note {
+            text: "Ordering isn't editable yet — the bar is three anchored groups rather than one list, so reordering means moving modules between groups too."
+        }
     }
 }

@@ -65,6 +65,14 @@ Item {
             Panels.toggle("notifications", Quickshell.screens[0]);
         }
 
+        function calendar(): void {
+            Panels.toggle("calendar", Quickshell.screens[0]);
+        }
+
+        function media(): void {
+            Panels.toggle("media", Quickshell.screens[0]);
+        }
+
         function settings(page: string): void {
             Panels.openSettings(page);
         }

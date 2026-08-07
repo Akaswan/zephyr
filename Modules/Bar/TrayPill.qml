@@ -26,6 +26,10 @@ Item {
         role: Surface.Role.Control
         pill: true
         scalesOnPress: false
+
+        // The capsule is the thing on the desktop; the icon chips inside it are backed
+        // by it. See Widgets/Surface.qml's `floating`.
+        floating: true
     }
 
     Row {

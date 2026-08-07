@@ -76,19 +76,16 @@ ColumnLayout {
                 key: "screenOff",
                 label: "Turn displays off after",
                 icon: "brightness_low",
-                note: "niri's own power-off-monitors — nothing of ours does DPMS."
             },
             {
                 key: "lock",
                 label: "Lock after",
                 icon: "lock",
-                note: "Shorter than screen-off is fine; they're independent."
             },
             {
                 key: "suspend",
                 label: "Suspend after",
                 icon: "bedtime",
-                note: "Locks first unless you turn that off below."
             }
         ]
 
@@ -177,10 +174,6 @@ ColumnLayout {
             current: root.conf.lidClose ?? "suspend"
             onSelected: value => root.set("lidClose", value)
         }
-
-        Note {
-            text: root.editing === "desktop" ? "Ignore is the right answer while docked: a shut lid is clamshell operation, not a request to sleep." : "Suspend is the right answer on battery."
-        }
     }
 
     ListRow {
@@ -208,11 +201,6 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         spacing: Theme.gapTight
-
-        Note {
-            Layout.fillWidth: true
-            text: "Idle is detected over ext-idle-notify-v1 — no swayidle, no polling."
-        }
 
         Chip {
             icon: "brightness_low"

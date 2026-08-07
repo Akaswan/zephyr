@@ -59,7 +59,11 @@ Item {
             MaterialIcon {
                 anchors.centerIn: parent
                 visible: root.iconPath === ""
-                name: root.result.icon || "apps"
+                // Desktop entries supply freedesktop icon identifiers (for example
+                // `network-wired`), not Material Symbol names. Passing an unresolved
+                // identifier to MaterialIcon renders the identifier itself as text, so
+                // app results deliberately fall back to one known glyph instead.
+                name: root.result.kind === "app" ? "apps" : (root.result.icon || "apps")
                 size: 17
                 color: root.selected ? surface.contentColor : Theme.fgDim
             }

@@ -2,15 +2,17 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 
 // Which drop-panel is open, on which screen. One service for all of them
 // instead of a HubState and a G14State that each had to remember to close the
 // other -- with three panels (SPEC §4.3 adds Notifications) that pairwise
 // closing would have been six call sites and one of them would have been wrong.
+// It is five now, which is the argument making itself.
 Singleton {
     id: root
 
-    // "" | "hub" | "g14" | "notifications"
+    // "" | "hub" | "g14" | "notifications" | "calendar" | "media"
     property string open: ""
     property var screen: Quickshell.screens.length ? Quickshell.screens[0] : null
 
@@ -82,15 +84,76 @@ Singleton {
     property bool launcherOpen: false
     property bool settingsOpen: false
     property bool powerMenuOpen: false
+    // These are intentionally separate from `screen`: drop-panels follow the
+    // screen of their bar trigger, while modal keybinds should open where niri is
+    // currently focused. Snapshot on open so an already-open modal does not move.
+    property var launcherScreen: root.screen
+    property var settingsScreen: root.screen
+    property string pendingModal: ""
+
+    function focusedScreen(): var {
+        return Niri.focusedScreen ?? root.screen ?? (Quickshell.screens.length ? Quickshell.screens[0] : null);
+    }
+
+    // The event stream normally keeps Niri.focusedScreen current. Resolve the
+    // authoritative focused output at open time too: a keybind immediately after
+    // focus-monitor can otherwise win the one-event race and use the old screen.
+    function openOnFocusedScreen(which: string) {
+        root.pendingModal = which;
+        if (focusedOutput.running)
+            return;
+        focusedOutput.result = "";
+        focusedOutput.exec(["niri", "msg", "-j", "focused-output"]);
+    }
+
+    function finishOpenOnFocusedScreen() {
+        if (!root.pendingModal)
+            return;
+
+        let screen = null;
+        try {
+            const output = JSON.parse(focusedOutput.result);
+            screen = Quickshell.screens.find(s => s.name === output.name) ?? null;
+        } catch (e) {}
+        screen = screen ?? root.focusedScreen();
+
+        if (root.pendingModal === "launcher") {
+            root.launcherScreen = screen;
+            root.launcherOpen = true;
+        } else if (root.pendingModal === "settings") {
+            root.settingsScreen = screen;
+            root.settingsOpen = true;
+        }
+        root.pendingModal = "";
+    }
+
+    Process {
+        id: focusedOutput
+
+        property string result: ""
+
+        stdout: StdioCollector {
+            onStreamFinished: focusedOutput.result = String(text).trim()
+        }
+        onExited: root.finishOpenOnFocusedScreen()
+    }
+
+    function showLauncher() {
+        root.openOnFocusedScreen("launcher");
+    }
 
     function toggleLauncher() {
-        root.launcherOpen = !root.launcherOpen;
+        if (root.launcherOpen)
+            root.launcherOpen = false;
+        else
+            root.showLauncher();
     }
 
     function openSettings(page: string) {
         if (page)
             root.settingsPage = page;
-        root.settingsOpen = true;
+        if (!root.settingsOpen)
+            root.openOnFocusedScreen("settings");
     }
 
     property string settingsPage: "style"

@@ -120,19 +120,19 @@ ColumnLayout {
             {
                 variant: Style.atmosphericVariant,
                 name: "Atmospheric",
-                blurb: "Diffused light, no edges, glow carries state. Highest cost.",
+                blurb: "Diffused light, no edges, glow carries state.",
                 icon: "blur_on"
             },
             {
                 variant: Style.vitreousVariant,
                 name: "Vitreous",
-                blurb: "Frosted glass, soft rim, filled accents. Middle.",
+                blurb: "Frosted glass, soft rim, filled accents.",
                 icon: "deblur"
             },
             {
                 variant: Style.architecturalVariant,
                 name: "Architectural",
-                blurb: "Flat structure, hairlines, bordered accents. The floor — always usable.",
+                blurb: "Flat structure, hairlines, bordered accents.",
                 icon: "grid_4x4"
             }
         ]
@@ -207,6 +207,20 @@ ColumnLayout {
                 step: 2
                 value: Style.selected.dens * 100
                 onUserChanged: v => Settings.setTweak(root.styleKey, "opacity", Math.round(v) / 100)
+            }
+
+            // This darkens the palette-tinted *ground*, not the alpha. It is dark-mode
+            // only because light mode intentionally uses the palette as-is; a control
+            // that does nothing in that mode should not remain on the page.
+            Tweak {
+                visible: Colors.dark
+                label: "Dark tint"
+                icon: "dark_mode"
+                from: 0
+                to: 100
+                step: 2
+                value: Style.selected.darkK * 100
+                onUserChanged: v => Settings.setTweak(root.styleKey, "darkTint", Math.round(v) / 100)
             }
 
             Tweak {
@@ -345,6 +359,20 @@ ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.variant === Style.atmosphericVariant
                 spacing: Theme.gapTight
+
+                // How far apart the surface roles sit. First slider in the block on
+                // purpose: with no borders anywhere, this is the only thing telling a
+                // card from its panel or a groove from the card around it, and it is
+                // the first thing to reach for if the style reads as one flat sheet.
+                Tweak {
+                    label: "Separation"
+                    icon: "layers"
+                    from: 0
+                    to: 200
+                    step: 5
+                    value: Style.atmospheric.sepK * 100
+                    onUserChanged: v => Settings.setTweak("atmospheric", "separation", Math.round(v) / 100)
+                }
 
                 // Scales hover, on and focus together. Their ordering is what the style
                 // reads by, so it is not up for editing -- only how loud the whole

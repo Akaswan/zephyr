@@ -11,7 +11,8 @@ import qs.Widgets
 // types. Collapses away entirely when nothing wireless is connected, which on this
 // machine is most of the time.
 //
-// A readout, so a Well.
+// A readout, so nothing to press -- but still a Control like every other pill. See
+// Widgets/BarItem.qml for why the bar does not spend the Control/Well distinction here.
 BarItem {
     id: root
 
@@ -63,13 +64,13 @@ BarItem {
                 anchors.verticalCenter: parent.verticalCenter
                 size: Theme.iconSize - 1
                 name: root.iconFor(entry.modelData.type)
-                color: entry.low ? Theme.bad : Theme.fg
+                color: entry.low ? Theme.bad : root.contentColor
             }
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: entry.pct + "%"
-                color: entry.low ? Theme.bad : Theme.fg
+                color: entry.low ? Theme.bad : root.contentColor
                 font.family: Theme.monoFamily
                 font.pixelSize: Theme.textMeta
             }

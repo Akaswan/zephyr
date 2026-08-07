@@ -44,6 +44,11 @@ PanelWindow {
     property int panelWidth: Theme.panelWidth
     property int panelHeight: Theme.panelHeight
 
+    // A panel normally sizes from its root item's implicit height. A layout with a
+    // bottom spacer can instead expose `panelContentHeight`, the visible content edge
+    // before that spacer, so the panel still has equal outer insets.
+    readonly property real contentHeight: loader.item?.panelContentHeight ?? loader.item?.implicitHeight ?? 0
+
     // Which edge the panel hangs from.
     property string align: "right"
 
@@ -53,6 +58,20 @@ PanelWindow {
 
     onShouldShowChanged: if (win.shouldShow)
         win.rendered = true
+
+    // Keep retiring the surface separate from the opacity Behavior. Tying the
+    // two together lets the Behavior restart while the window visibility
+    // binding resolves, flashing the panel back to its resting opacity.
+    Timer {
+        id: retire
+
+        interval: Style.t.animExit
+        repeat: false
+        onTriggered: {
+            if (!win.shouldShow)
+                win.rendered = false;
+        }
+    }
 
     anchors {
         top: true
@@ -85,14 +104,15 @@ PanelWindow {
         id: shell
 
         width: win.panelWidth
-        height: Math.max((loader.item?.implicitHeight ?? 0) + Theme.padPanel * 2, win.panelHeight)
+        height: Math.max(win.contentHeight + Theme.padPanel * 2, win.panelHeight)
 
         anchors {
             top: parent.top
-            // One bar gap above the bar, the bar itself, one gap below it -- so the
-            // panel sits the same distance from the bar as the bar does from the screen
-            // edge, and the whole thing reads as one more tile in niri's layout.
-            topMargin: Theme.barGap * 2 + Theme.barItemHeight
+            // PanelWindow's usable area already begins after the bar's exclusive
+            // zone. Add only niri's normal outer gap so this edge lands on the
+            // same horizontal line as application windows, rather than adding the
+            // reserved bar height a second time.
+            topMargin: Theme.barGap
             right: win.align === "right" ? parent.right : undefined
             left: win.align === "left" ? parent.left : undefined
             horizontalCenter: win.align === "center" ? parent.horizontalCenter : undefined
@@ -112,16 +132,10 @@ PanelWindow {
         y: shell.shown ? 0 : (Style.t.enterMode === "float" ? Style.t.enterSlide : (Style.t.enterMode === "slide" ? -Style.t.enterSlide : 0))
 
         Behavior on opacity {
-            SequentialAnimation {
-                NumberAnimation {
-                    duration: shell.shown ? Style.t.animEnter : Style.t.animExit
-                    easing.type: Style.t.easing
-                    easing.bezierCurve: Style.t.easingCurve
-                }
-                // The tail of the fade is what retires the surface -- see `rendered`.
-                ScriptAction {
-                    script: win.rendered = win.shouldShow
-                }
+            NumberAnimation {
+                duration: shell.shown ? Style.t.animEnter : Style.t.animExit
+                easing.type: Style.t.easing
+                easing.bezierCurve: Style.t.easingCurve
             }
         }
 
@@ -158,6 +172,13 @@ PanelWindow {
         }
 
         onShownChanged: {
+            if (shell.shown) {
+                win.rendered = true;
+                retire.stop();
+            } else if (win.rendered) {
+                retire.restart();
+            }
+
             if (Style.t.enterMode !== "dissolve")
                 return;
             shell.layer.enabled = true;

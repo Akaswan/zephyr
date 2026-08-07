@@ -4,12 +4,10 @@ import qs.Config
 import qs.Services
 import qs.Widgets
 
-// The last thing you copied, always visible; everything before it one tap down, with a
-// filter over it.
+// Recent copies fill the card at rest; the full history adds a filter and removal controls.
 //
-// Showing the most recent entry at rest is the point of the card -- it is the one you are
-// most likely to want back, and it doubles as proof the watcher is alive without making you
-// open anything.
+// Showing only the newest entry left a large, inert void below it even though the same
+// history already has useful nearby entries.
 //
 // The same ClipHistory the launcher searches (SPEC §4.2): one store, two entry points, not
 // a duplicate history.
@@ -26,6 +24,10 @@ Card {
     // fifty rows stops being one; the footer says what got cut so the cap is visible rather
     // than silent.
     readonly property int visibleLimit: 12
+
+    // A stable two-row baseline keeps the card from resizing whenever another Hub card
+    // opens. It also closely matches the space this card receives in the panel at rest.
+    readonly property int compactLimit: 2
 
     readonly property var filtered: {
         const q = root.query.toLowerCase();
@@ -57,16 +59,44 @@ Card {
         }
     ]
 
-    // Unfilled, because this row sits on the card itself rather than inside the well below
-    // it -- at row strength on a card surface the fill reads as a smudge.
+    // This invisible row is the height reference for the compact list below. It stays out
+    // of Card's layout while keeping the row calculation tied to ListRow's real metrics.
     ListRow {
-        visible: ClipHistory.items.length > 0
-        filled: false
-        last: true
+        id: recentRowMetric
+        visible: false
         icon: "content_copy"
-        label: ClipHistory.items.length ? ClipHistory.preview(ClipHistory.items[0].text) : ""
-        sub: ClipHistory.items.length ? ClipHistory.describe(ClipHistory.items[0]) : ""
-        onClicked: ClipHistory.copy(0)
+        label: "Recent clipboard item"
+        sub: "Copied just now"
+    }
+
+    // At rest this card holds two recent entries. That gives its reserved panel space
+    // useful content while keeping its compact height independent of other cards. A longer
+    // history remains reachable through the history button, keeping the Hub a glance surface.
+    ListView {
+        id: recentList
+
+        Layout.fillWidth: true
+        Layout.preferredHeight: recentRowMetric.implicitHeight * root.compactLimit
+        visible: !root.expanded && ClipHistory.items.length > 0
+        clip: true
+        interactive: false
+        model: ClipHistory.items.slice(0, root.compactLimit)
+
+        delegate: ListRow {
+            id: recentClipRow
+            required property var modelData
+            required property int index
+
+            width: recentList.width
+            height: implicitHeight
+            filled: false
+            icon: "content_copy"
+            label: ClipHistory.preview(recentClipRow.modelData.text)
+            sub: ClipHistory.describe(recentClipRow.modelData)
+            on: recentClipRow.index === 0
+            last: recentClipRow.index === recentList.count - 1
+            onClicked: ClipHistory.copy(recentClipRow.index)
+        }
     }
 
     // Suppressed while the history is open, which says the same thing one well lower down.

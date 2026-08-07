@@ -12,15 +12,23 @@ import qs.Widgets
 // reason worth recording: a centred pill that changes width every time a track changes
 // drags the clock sideways, and a clock that moves is a clock you have to look for.
 //
-// The pill itself is a readout, so it is a Well. The transport buttons inside it are the
-// pressable part and carry their own Control treatment.
+// The pill used to be a Well on the grounds that it is a readout. It is a Control now,
+// because it opens the media panel -- and a pill you can click that looks recessed is the
+// Control/Well distinction pointing the wrong way, which DESIGN.md §1.1 treats as worse
+// than either plane being slightly wrong on its own. The transport buttons inside it
+// still carry their own Control treatment; BarItem's own MouseArea sits *under* the pill
+// content so their presses reach them first.
 BarItem {
     id: root
+
+    required property var screen
 
     property var players: Mpris.players.values
     property MprisPlayer player: null
 
-    interactive: false
+    onClicked: Panels.toggle("media", root.screen)
+    on: Panels.isOpen("media")
+
     collapsible: true
     expanded: root.player !== null && !!root.player?.trackTitle
     spacing: Theme.gapGroup
@@ -69,7 +77,7 @@ BarItem {
 
     Row {
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 2
+        spacing: 1
         visible: Cava.enabled
 
         Repeater {
@@ -87,7 +95,11 @@ BarItem {
                     width: parent.width
                     radius: width / 2
                     height: Math.max(2, (Cava.bars[spectrumBar.index] ?? 0) / 7 * parent.height)
-                    color: Theme.accent
+
+                    // The pill's own content colour rather than a fixed accent: with the
+                    // panel open this pill is `on`, and in Vitreous that means a solid
+                    // accent fill -- accent bars on an accent pill are invisible bars.
+                    color: Theme.primary
 
                     // Short, because this is the one thing in the shell that updates
                     // continuously and a long easing would smear it into a blur. Note
@@ -111,7 +123,7 @@ BarItem {
         elide: Text.ElideRight
 
         text: root.heldLabel
-        color: Theme.fg
+        color: root.contentColor
         font.family: Theme.fontFamily
         font.pixelSize: Theme.textMeta
         font.weight: Font.DemiBold

@@ -24,6 +24,9 @@ WlSessionLock {
 
     locked: Lock.locked
 
+    readonly property int batteryCapacity: G14.battery.capacity ?? 0
+    readonly property color batteryColor: Theme.batteryColor(lock.batteryCapacity)
+
     WlSessionLockSurface {
         id: surface
 
@@ -142,11 +145,11 @@ WlSessionLock {
                 MaterialIcon {
                     name: G14.battery.status === "Charging" ? "battery_charging_full" : "battery_full"
                     size: 13
-                    color: Theme.fgDim
+                    color: lock.batteryColor
                 }
 
                 Text {
-                    text: (G14.battery.capacity ?? 0) + "%" + (G14.battery.on_ac ? " · on AC" : "")
+                    text: lock.batteryCapacity + "%" + (G14.battery.on_ac ? " · on AC" : "")
                     color: Theme.fgDim
                     font.family: Theme.monoFamily
                     font.pixelSize: Theme.textMeta

@@ -69,12 +69,9 @@ Card {
                     font.pixelSize: Theme.textMeta
                 }
 
-                Rectangle {
+                Dot {
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.preferredWidth: 3
-                    Layout.preferredHeight: 3
-                    radius: 1.5
-                    color: Theme.fgDim
+                    tint: Theme.fgDim
                 }
 
                 MaterialIcon {

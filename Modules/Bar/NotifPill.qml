@@ -26,19 +26,20 @@ BarItem {
                 return "notifications_paused";
             return Notifs.unread > 0 ? "notifications_active" : "notifications";
         }
+        // Unread is the one state in this pill that is not a malfunction -- it is
+        // something waiting for you, the same relationship the workspace switch's
+        // accent pill has to the workspace you're on. That is why it gets the primary
+        // colour rather than the alert ladder; DND still overrides it, since a paused
+        // pill should not also look like it wants attention.
         filled: Notifs.unread > 0
-        color: {
-            if (Notifs.dnd)
-                return Theme.warn;
-            return Notifs.unread > 0 ? Theme.accent : root.contentColor;
-        }
+        color: Notifs.dnd ? Theme.warn : (Notifs.unread > 0 ? Theme.accent : root.contentColor)
     }
 
     Text {
         anchors.verticalCenter: parent.verticalCenter
         visible: Notifs.unread > 0
         text: Notifs.unread > 99 ? "99+" : String(Notifs.unread)
-        color: Theme.accent
+        color: Notifs.dnd ? Theme.warn : Theme.accent
         font.family: Theme.monoFamily
         font.pixelSize: Theme.textMeta
         font.weight: Font.DemiBold

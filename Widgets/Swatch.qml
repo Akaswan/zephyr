@@ -18,6 +18,13 @@ Item {
     property bool selected: false
     property int size: 22
 
+    // A colour you can only look at: the sample of what an algorithm would produce,
+    // or of what is in use. Same name as ListRow's, and for the same reason -- the
+    // thing is fine, it just isn't a control -- and it matters here because these
+    // sit *inside* a larger pressable tile, where a swatch that took the click
+    // would eat the press meant for the tile.
+    property bool interactive: true
+
     signal clicked
 
     implicitWidth: root.size
@@ -69,6 +76,7 @@ Item {
     MouseArea {
         id: ma
         anchors.fill: parent
+        enabled: root.interactive
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: root.clicked()

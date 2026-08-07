@@ -1,25 +1,26 @@
 - [DONE] The Style page of the settings has only the top like 1/5 filled and the bottom is completely empty. Would be cool to include tweaks for the theme
 - [DONE] Currently can't move around the monitors in the Arrangement menu, and in atmospheric and vitereous you can't see the monitors either, theres no contrast between them and the background. The monitors are also not centered.
-- In general with atmospheric theres not enough contrast between things, like for example for the slider bars, the part that isn't the primary color is basially the same color as the background. Another example is in the hub and G14 menu, each like section is nearly the same color as the background so its kind of disorienting.
-- You cant scroll in the Bar and Keybinds menu
-- In the network section in the hub the wifi and bluetooth names, are too far down: theres not equal padding on the top and bottom.
-- in the hub, the clipboard section has a lot of empty space when its not like maximized.
-- In the g14 window, the fans section should have graphs that are like lines that show how the fan speed has changed over time. This will fill the empty space that there is there right now.
-- The notifications window from the bar is like completely bugged Nothing is showing up its all blank.
+- [DONE] In general with atmospheric theres not enough contrast between things, like for example for the slider bars, the part that isn't the primary color is basially the same color as the background. Another example is in the hub and G14 menu, each like section is nearly the same color as the background so its kind of disorienting.
+- [DONE] You cant scroll in the Bar and Keybinds menu
+- [DONE] In the network section in the hub the wifi and bluetooth names, are too far down: theres not equal padding on the top and bottom.
+- [DONE] in the hub, the clipboard section has a lot of empty space when its not like maximized.
+- [DONE] In the g14 window, the fans section should have graphs that are like lines that show how the fan speed has changed over time. This will fill the empty space that there is there right now.
+- [DONE] The notifications window from the bar is like completely bugged Nothing is showing up its all blank.
 - I really don't like the look of the black bold on the primary color, I think it should be a different shade, or less bold.
-- The date time pill should not turn the primary color when the hub is opened
-- Avahi VNC Server has like NETO-WIRED text overflowing on it.
-- The launcher and settings keybind only opens in the last place they were opened before, not the currently focused monitor.
-- the hub and g14 windows open up too low from the top bar, the top of the windows should be lined up with the top of the applications on screen.
-- There should be windows for the time date pill and for the media player 
-- there should be weather information with the time date pill 
-- ensure that the "Custom circle dot" in the Clock.qml fits to spec
-- The anything with battery should be like green if above x percentage, yellow if y, red if z.
-- Fix the temperature icon for the g14 pill, it should be a thermometor.
-- Theres no transition for closing the settings or app launcher
-- The closing transition is bugged for the hub and g14, it like starts the transition out, then goes back to 100% opacity, then closes again
+- [DONE] The date time pill should not turn the primary color when the hub is opened
+- [DONE]Avahi VNC Server has like NETO-WIRED text overflowing on it. this is also happening on multiple apps with different weird words.
+- [DONE] The launcher and settings keybind only opens in the last place they were opened before, not the currently focused monitor.
+- [DONE] the hub and g14 windows open up too low from the top bar, the top of the windows should be lined up with the top of the applications on screen.
+- [DONE] There should be windows for the time date pill and for the media player 
+- [DONE] there should be weather information with the time date pill 
+- [DONE] ensure that the "Custom circle dot" in the Clock.qml fits to spec
+- [DONE] The anything with battery should be like green if above x percentage, yellow if y, red if z.
+- [DONE] Fix the temperature icon for the g14 pill, it should be a thermometor.
+- [DONE] Theres no transition for closing the settings or app launcher
+- [DONE] The closing transition is bugged for the hub and g14, it like starts the transition out, then goes back to 100% opacity, then closes again
 - The stuff for disabling the dGPU seems to not be working
-- for the open workspaces there should be like a foreground pill surrounding them so it looks kind of like a switch but with multiple spots.
+- [DONE] for the open workspaces there should be like a foreground pill surrounding them so it looks kind of like a switch but with multiple spots.
+- [DONE] the things in the top bar are all different colors
 - for atmospheric the workspaces pill in the top left looks lie it doesn't fit in with the rest of the pills, theres like not really glow affects, theres not really transparency, etc.
 - The wallpaper picker is way to primitive right now, it should be at the top of the theme page, it should have previews of each wallpaper, along with the wallpaper thats chosen right now. It should be like a scrolling thing that has nice transitions colors etc. It should just feel natural. 
 - The theme page itself is also pretty disorganized, like things are just jumbled around there and not really put into their right place.
@@ -27,3 +28,6 @@
 - If theres multiple Audio players running in brave, instead of calling it by like the tab name or something theyre all just called brave. This is specifically in the hub audio expansion window.
 - If you set one audio level to a specific level for an app like brave, then open up another audio player in the same one, it will be set to that audio level
 - I installed thunar and I want it to be the main file explorer. So do that, and also make it update its style along with the theme and style etc.
+- Pop ups from apps like vscode look really ugly, can we get rid of them, and replace them with ones in the style of this shell?
+- If the hub/g14 is open in one monitor, and you get a notification in the other, it shows up like down below an imaginary hub/g14 window
+- The hub pill internet icon doesn't reflect the current internet state

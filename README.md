@@ -51,6 +51,13 @@ store, not a design token set, and putting it in `Config/` would have made
    the include is there, Settings' Displays/Layout/Input pages change the shell
    but not niri — and the Settings sidebar says so rather than failing silently.
 
+   GpuToggle writes whichever of `zephyr-gpu.kdl` or `ari-gpu.kdl` (the previous
+   shell's name for the same file) `config.kdl` actually includes, preferring the
+   first; with neither included it disables its own control and the machine card
+   says `niri include missing` rather than restarting the session for nothing.
+   Keeping *both* included is the one arrangement to avoid — it writes only the
+   first, and a stale block in the other stays live.
+
 2. **Drop DMS's includes** (`dms/colors.kdl`, `dms/layout.kdl`, …) once you're
    satisfied. `NiriConfig` deliberately reads only `config.kdl` and
    `zephyr.kdl`, so while both sets are included niri shows DMS's accent and the

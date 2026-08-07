@@ -122,6 +122,71 @@ Singleton {
         }
     }
 
+    // ---- algorithm previews ----------------------------------------------
+    // What each of the six algorithms would make of the current wallpaper, so the
+    // Theme page can show colours rather than six words. One helper call produces
+    // all six (see `preview` in bin/zephyr-theme); it is ~1.5s of k-means, so the
+    // result is held for the life of the image+mode rather than recomputed each
+    // time the page opens.
+    //
+    // Nothing asks for this until something displays it -- `requestPreview()` is
+    // called by Modules/Settings/ThemePage.qml, not from here -- so the shell never
+    // pays for it at startup or on a wallpaper change nobody is watching.
+    property var algoPreviews: ({})
+
+    // image + mode the map above describes. Compared rather than assumed: a preview
+    // of the previous wallpaper arriving late must not be shown against the new one.
+    property string previewKey: ""
+    property bool previewBusy: false
+
+    readonly property string wantedPreviewKey: Settings.wallpaper + "|" + (Colors.dark ? "dark" : "light")
+
+    // Set when a request had to be dropped because one was already running, so the
+    // run that is in flight can start the one that supersedes it on the way out.
+    property bool previewWanted: false
+
+    function requestPreview() {
+        if (Settings.wallpaper === "" || root.previewKey === root.wantedPreviewKey)
+            return;
+        if (root.previewBusy) {
+            root.previewWanted = true;
+            return;
+        }
+        root.previewWanted = false;
+        root.previewBusy = true;
+        preview.command = [root.helper, "preview", "--image", Settings.wallpaper, "--mode", Colors.dark ? "dark" : "light"];
+        preview.running = true;
+    }
+
+    Process {
+        id: preview
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const data = JSON.parse(String(text));
+                    const map = {};
+                    for (const entry of data.algos)
+                        map[entry.algo] = entry;
+                    root.algoPreviews = map;
+                    root.previewKey = data.image + "|" + data.mode;
+                } catch (e) {
+                    // A preview is a nicety: a helper that could not read the image
+                    // leaves the algorithm names as they were rather than raising
+                    // anything at the user, who did not ask for this.
+                    root.algoPreviews = ({});
+                    root.previewKey = "";
+                }
+            }
+        }
+
+        onExited: {
+            root.previewBusy = false;
+            if (root.previewWanted)
+                root.requestPreview();
+        }
+    }
+
     // ---- the picker ------------------------------------------------------
     function setSource(source: string) {
         Settings.set("themeSource", source);
