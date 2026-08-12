@@ -21,8 +21,8 @@
 - The stuff for disabling the dGPU seems to not be working
 - [DONE] for the open workspaces there should be like a foreground pill surrounding them so it looks kind of like a switch but with multiple spots.
 - [DONE] the things in the top bar are all different colors
-- for atmospheric the workspaces pill in the top left looks lie it doesn't fit in with the rest of the pills, theres like not really glow affects, theres not really transparency, etc.
-- The wallpaper picker is way to primitive right now, it should be at the top of the theme page, it should have previews of each wallpaper, along with the wallpaper thats chosen right now. It should be like a scrolling thing that has nice transitions colors etc. It should just feel natural. 
+- for atmospheric the workspaces pill in the top left looks like it doesn't fit in with the rest of the pills, theres like not really glow affects, theres not really transparency, etc.
+- [DONE] The wallpaper picker is way to primitive right now, it should be at the top of the theme page, it should have previews of each wallpaper, along with the wallpaper thats chosen right now. It should be like a scrolling thing that has nice transitions colors etc. It should just feel natural. 
 - The theme page itself is also pretty disorganized, like things are just jumbled around there and not really put into their right place.
 - The pallete generator script should also give multiple primary colors to choose from no? When you have a pallete source be the wallpaper, give the opportunity to choose from the diff primary colors the thing gives, while still choosing the best one to be the default. Also if a user clicks on a specific primary color or algorithm of their liking for that specific wallpaper, save that choice and reload it next time the wallpaper is chosen.
 - If theres multiple Audio players running in brave, instead of calling it by like the tab name or something theyre all just called brave. This is specifically in the hub audio expansion window.

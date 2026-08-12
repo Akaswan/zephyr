@@ -196,7 +196,7 @@ PanelWindow {
             Note {
                 visible: Launcher.results.length === 0
                 centered: true
-                text: Launcher.query.length ? "No match" : "Start typing"
+                text: !Launcher.query.length ? "Start typing" : (Launcher.searchingFiles ? "Searching files…" : "No match")
             }
         }
     }

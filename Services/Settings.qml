@@ -143,6 +143,29 @@ Singleton {
 
     // Launcher
     readonly property var appUsage: root.data.appUsage ?? ({})   // desktop id -> { count, last }
+    readonly property var launcherBlacklist: root.data.launcherBlacklist ?? ({}) // desktop id -> hidden
+    readonly property bool launcherAppsEnabled: root.data.launcherAppsEnabled ?? true
+    readonly property bool launcherCalculatorEnabled: root.data.launcherCalculatorEnabled ?? true
+    readonly property bool launcherClipboardEnabled: root.data.launcherClipboardEnabled ?? true
+    readonly property bool launcherFilesEnabled: root.data.launcherFilesEnabled ?? true
+    readonly property bool launcherWindowsEnabled: root.data.launcherWindowsEnabled ?? true
+    readonly property var launcherFileFolders: Object.assign({}, root.defaultLauncherFileFolders, root.data.launcherFileFolders ?? ({}))
+    readonly property bool launcherFileIncludeHidden: root.data.launcherFileIncludeHidden ?? false
+    readonly property bool launcherFileExcludeCaches: root.data.launcherFileExcludeCaches ?? true
+    readonly property bool launcherFileIncludeFolders: root.data.launcherFileIncludeFolders ?? true
+    readonly property int launcherFileResultLimit: root.data.launcherFileResultLimit ?? 12
+    readonly property bool launcherFileRecentFirst: root.data.launcherFileRecentFirst ?? true
+    readonly property string launcherFileExcludedExtensions: root.data.launcherFileExcludedExtensions ?? ""
+    readonly property var fileUsage: root.data.fileUsage ?? ({}) // absolute path -> { count, last }
+
+    readonly property var defaultLauncherFileFolders: ({
+            desktop: true,
+            documents: true,
+            downloads: true,
+            pictures: true,
+            videos: true,
+            music: true
+        })
 
     readonly property var defaultBarModules: ({
             workspaces: true,

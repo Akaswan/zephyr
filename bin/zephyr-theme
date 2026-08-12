@@ -46,6 +46,11 @@ from pathlib import Path
 HOME = Path.home()
 PALETTE_GEN = HOME / ".local/bin/palette-gen"
 TEMPLATES = Path("/usr/share/quickshell/dms/matugen/templates")
+# First-party supplements live with Zephyr rather than in DMS's system-owned
+# template directory. They are appended after a target's base template, which
+# is important for applications whose GTK theme hard-codes colours instead of
+# consuming the standard named GTK colour roles.
+LOCAL_TEMPLATES = Path(__file__).resolve().parent.parent / "Assets/templates"
 
 # ---------------------------------------------------------------------------
 # Targets.
@@ -64,6 +69,7 @@ TARGETS: dict[str, dict] = {
     "gtk": {
         "template": "gtk-colors.css",
         "light_template": "gtk-light-colors.css",
+        "append_template": "gtk-thunar.css",
         "out": ["~/.config/gtk-3.0/gtk.css", "~/.config/gtk-4.0/gtk.css"],
     },
     "kitty": {"template": "kitty.conf", "out": ["~/.config/kitty/current-theme.conf"]},
@@ -303,6 +309,19 @@ def render_targets(palette: dict, mode: str, targets: list[str], image: str) -> 
             continue
 
         body = render(tmpl.read_text(), palette, mode, image)
+
+        # DMS's GTK templates define the standard colour roles, which is enough
+        # for Adwaita-derived applications. Some GTK3 themes (including the ones
+        # commonly used by Thunar) bake their view and sidebar colours directly
+        # into the theme, so append Zephyr's own high-priority rules afterwards.
+        # Keeping this target-specific makes the base DMS templates upgradeable.
+        append_name = spec.get("append_template")
+        if append_name:
+            append = LOCAL_TEMPLATES / append_name
+            if not append.exists():
+                print(f"zephyr-theme: template missing: {append}", file=sys.stderr)
+            else:
+                body += "\n\n" + render(append.read_text(), palette, mode, image)
 
         outs = [Path(p).expanduser() for p in spec["out"]]
         if name == "firefox":

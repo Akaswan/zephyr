@@ -50,7 +50,13 @@ Singleton {
     // No include, no control: the writes would land somewhere niri does not look.
     readonly property bool wired: NiriConfig.includes.indexOf(root.kdlName) >= 0
 
-    readonly property string renderNode: "/dev/dri/renderD128"
+    // The GA403UV's RTX 4060 is at PCI 0000:01:00.0.  Do not use a numbered
+    // render node here: renderD128 is the AMD iGPU on this machine, while the
+    // NVIDIA dGPU is currently renderD129.  Numbering is assigned by device
+    // discovery and can change across boots; the udev by-path link follows the
+    // actual PCI device instead.  niri 26.04 accepts these stable symlinks for
+    // ignore-drm-device.
+    readonly property string renderNode: "/dev/dri/by-path/pci-0000:01:00.0-render"
 
     // Gated on `wired` as well as content, so an orphaned file left behind by an
     // earlier include cannot make the shell believe the dGPU is freed.

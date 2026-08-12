@@ -106,6 +106,8 @@ Item {
                     return "copy";
                 case "clip":
                     return "copy";
+                case "window":
+                    return "focus";
                 }
                 return "open";
             }

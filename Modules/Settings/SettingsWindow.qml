@@ -113,6 +113,11 @@ PanelWindow {
             id: "keybinds",
             label: "Keybinds",
             icon: "keyboard"
+        },
+        {
+            id: "launcher",
+            label: "Launcher",
+            icon: "search"
         }
     ]
 
@@ -258,6 +263,7 @@ PanelWindow {
                                 notifications: "NotificationsPage.qml",
                                 bar: "BarPage.qml",
                                 keybinds: "KeybindsPage.qml",
+                                launcher: "LauncherPage.qml",
                                 style: "StylePage.qml"
                             };
                             return "file://" + Quickshell.shellDir + "/Modules/Settings/" + (pages[Panels.settingsPage] ?? "StylePage.qml");
