@@ -83,14 +83,23 @@ PanelWindow {
     WlrLayershell.namespace: "zephyr-" + win.panelId
     WlrLayershell.layer: WlrLayer.Overlay
 
-    // None until something inside actually needs typing, then OnDemand for as long as
-    // it does. Neither constant works: Exclusive costs a click on the way in, handing
-    // focus to this surface before anything inside sees the press; OnDemand costs one
-    // on the way out, because niri focuses an on-demand layer surface the moment it maps
-    // and the click that takes focus away is consumed doing exactly that -- so the press
-    // meant for the bar pill went to the window under the cursor and closing the panel
-    // took two clicks.
-    WlrLayershell.keyboardFocus: Panels.wantsKeyboard ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    // None until something inside actually needs typing, then Exclusive for as long as
+    // it does.
+    //
+    // Neither constant works as a *resting* value. Exclusive at rest costs a click on
+    // the way in, handing focus to this surface before anything inside sees the press;
+    // OnDemand at rest costs one on the way out, because niri focuses an on-demand layer
+    // surface the moment it maps and the click that takes focus away is consumed doing
+    // exactly that -- so the press meant for the bar pill went to the window under the
+    // cursor and closing the panel took two clicks.
+    //
+    // The transient value used to be OnDemand as well, and that silently did nothing:
+    // niri gives an on-demand surface the keyboard when it *maps*, so flipping an
+    // already-mapped surface to OnDemand leaves the keyboard exactly where it was --
+    // which is why the Wi-Fi password field could not be typed into. Exclusive is
+    // unconditional, and the click that opened the field has already happened, so the
+    // usual cost of Exclusive is not paid here.
+    WlrLayershell.keyboardFocus: Panels.wantsKeyboard ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     // No scrim, no dim, no vignette. The desktop shows through at full brightness --
     // DESIGN.md §2.1 is a hard rule, and this is the surface most tempted to break it.
@@ -194,6 +203,33 @@ PanelWindow {
             property: "amount"
             easing.type: Easing.InOutQuad
             onFinished: shell.layer.enabled = false
+        }
+
+        // Tell Panels where this panel is while it is the open one, so the toast stack
+        // can step around the real rectangle instead of the largest possible one.
+        // `when` rather than an unconditional assignment: a Binding restores the
+        // previous value when it deactivates, so closing the panel puts the height back
+        // to zero without a second handler, and only ever one of the five panels is
+        // driving these at a time.
+        Binding {
+            target: Panels
+            property: "openPanelHeight"
+            value: shell.height
+            when: win.shouldShow
+        }
+
+        Binding {
+            target: Panels
+            property: "openPanelWidth"
+            value: shell.width
+            when: win.shouldShow
+        }
+
+        Binding {
+            target: Panels
+            property: "openPanelAlign"
+            value: win.align
+            when: win.shouldShow
         }
 
         // A press inside the panel must not reach the dismiss area behind it.

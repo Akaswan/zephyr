@@ -108,6 +108,8 @@ Item {
                     return "copy";
                 case "window":
                     return "focus";
+                case "folder":
+                    return "browse";
                 }
                 return "open";
             }

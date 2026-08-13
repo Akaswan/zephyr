@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.Networking
 import qs.Config
 import qs.Services
 import qs.Widgets
@@ -22,53 +21,27 @@ BarItem {
 
     onWheel: delta => Audio.step(delta > 0 ? 0.02 : -0.02)
 
-    // Networking's own device list rather than an nmcli poll: the backend is already
-    // watching NetworkManager over D-Bus, and shelling out every four seconds to learn
-    // something the shell has in memory is a wakeup for nothing.
-    // `DeviceType.Wired`, not `Ethernet`: the enum is None | Wifi | Wired, so the old
-    // spelling resolved to undefined and no device ever matched -- which is why a plugged
-    // dongle still showed the Wi-Fi glyph here and no Ethernet tile in the Hub at all.
-    readonly property var wifiDevice: (Networking.devices?.values ?? []).find(d => d && d.type === DeviceType.Wifi) ?? null
-    readonly property var ethernetDevice: (Networking.devices?.values ?? []).find(d => d && d.type === DeviceType.Wired) ?? null
-
-    readonly property bool ethernetUp: root.ethernetDevice?.connected ?? false
-    readonly property bool wifiUp: root.wifiDevice?.connected ?? false
-    readonly property bool internetLimited: Networking.connectivity === NetworkConnectivity.Portal
-                                        || Networking.connectivity === NetworkConnectivity.Limited
-    readonly property bool internetOffline: Networking.connectivity === NetworkConnectivity.None
-
-    readonly property string netIcon: {
-        // The glyph says how this machine is connected, not whether that route happens
-        // to reach the Internet. Keeping that identity when a route is limited means a
-        // USB ethernet connection stays recognisable as ethernet rather than turning
-        // into a misleading Wi-Fi warning glyph.
-        if (root.ethernetUp)
-            return "lan";
-        if (root.wifiUp)
-            return "wifi";
-        return "wifi_off";
-    }
-
-    // The connection that carries the machine is a useful, persistent status marker,
-    // so it gets the primary colour. The fault ladder still wins: a connected-but-
-    // limited route is amber, and no active link is dimmed.
-    readonly property color netColor: {
-        if (root.internetLimited)
-            return Theme.warn;
-        if (root.internetOffline)
-            return Theme.fgDim;
-        if (!root.ethernetUp && !root.wifiUp)
-            return Theme.fgDim;
-        return Theme.accent;
-    }
-
+    // Both halves of the network state come from Services/Net.qml, which is also what
+    // the Hub's Network card reads. This pill used to derive it here -- and derived it
+    // wrong: the glyph came from the link state alone and only the *colour* looked at
+    // reachability, so a captive portal or a route to nowhere still drew a confident
+    // Wi-Fi icon. The icon now changes with the state it is reporting.
     MaterialIcon {
         anchors.verticalCenter: parent.verticalCenter
         size: Theme.iconSize
-        name: root.netIcon
-        color: root.netColor
+        name: Net.icon
+        // The bar's rule (CLAUDE.md, "Colour in the bar"): a working link is normal,
+        // so it stays in the pill's own content colour. Only a fault earns a hue --
+        // amber for limited or a portal -- and "off" is a weight, not a hue.
+        color: {
+            if (Net.limited)
+                return Theme.warn;
+            if (Net.offline)
+                return Theme.fgDim;
+            return root.contentColor;
+        }
     }
-    
+
     MaterialIcon {
         anchors.verticalCenter: parent.verticalCenter
         size: Theme.iconSize

@@ -29,6 +29,10 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     acceptedButtons: Qt.LeftButton
 
+    WheelBoost {
+        flick: root
+    }
+
     FileView {
         id: config
         path: Quickshell.env("HOME") + "/.config/niri/config.kdl"
@@ -38,11 +42,32 @@ Flickable {
         onFileChanged: reload()
     }
 
+    // Most binds are not in config.kdl. They are in whichever file it includes for them
+    // -- dms/binds.kdl before item 36, zephyr-binds.kdl after it -- so a cheat sheet
+    // that reads only config.kdl lists four keys and calls it the keymap.
+    //
+    // Resolved from NiriConfig.includes rather than hardcoded, so this follows the
+    // include if it is ever pointed somewhere else, and shows nothing rather than
+    // something stale if the include is removed.
+    readonly property string bindsInclude: {
+        const hit = NiriConfig.includes.find(p => p.endsWith("binds.kdl"));
+        return hit ? Quickshell.env("HOME") + "/.config/niri/" + hit : "";
+    }
+
+    FileView {
+        id: bindsFile
+        path: root.bindsInclude
+        blockLoading: true
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+    }
+
     // The same brace-counting approach NiriConfig uses, scoped to one block. Not a general KDL
     // parser and not trying to be: it looks for `Mod+X { action; }` lines inside `binds { }` and
     // ignores anything it does not recognise, which is the correct failure mode for a cheat sheet.
-    readonly property var binds: {
-        const text = String(config.text() ?? "").replace(/\/\/[^\n]*/g, "");
+    function parseBinds(source: string): var {
+        const text = String(source ?? "").replace(/\/\/[^\n]*/g, "");
         const start = text.search(/(^|\n)[ \t]*binds[ \t]*\{/);
         if (start < 0)
             return [];
@@ -61,7 +86,11 @@ Flickable {
         }
 
         const out = [];
-        const re = /(^|\n)[ \t]*([A-Za-z0-9+_]+)[ \t]*(?:repeat=[a-z]+[ \t]*)*\{([^}]*)\}/g;
+        // Any number of `name=value` attributes between the key and the block. It used
+        // to allow `repeat=` only, so every bind carrying a hotkey-overlay-title -- which
+        // is most of the interesting ones, since that is what puts a name in niri's own
+        // overlay -- was skipped silently.
+        const re = /(^|\n)[ \t]*([A-Za-z0-9+_]+)[ \t]*(?:[a-z-]+=(?:"[^"]*"|[A-Za-z0-9_-]+)[ \t]*)*\{([^}]*)\}/g;
         let m;
         const src = body.join("");
         while ((m = re.exec(src)) !== null) {
@@ -75,6 +104,17 @@ Flickable {
             });
         }
         return out;
+    }
+
+    // config.kdl first, because niri takes the first bind it finds for a key and the
+    // hand-written file is included before the binds file.
+    readonly property var binds: {
+        const own = root.parseBinds(config.text());
+        const seen = ({});
+        for (const b of own)
+            seen[b.keys] = true;
+        const included = root.parseBinds(bindsFile.text()).filter(b => !seen[b.keys]);
+        return own.concat(included);
     }
 
     readonly property var shellCalls: [
@@ -93,6 +133,22 @@ Flickable {
         {
             call: "notifications",
             what: "Toggle the notification panel"
+        },
+        {
+            call: "calendar",
+            what: "Toggle the calendar panel"
+        },
+        {
+            call: "media",
+            what: "Toggle the media panel"
+        },
+        {
+            call: "clipboard",
+            what: "Open the Hub on clipboard history"
+        },
+        {
+            call: "files",
+            what: "Open the file manager"
         },
         {
             call: "settings",
@@ -121,6 +177,14 @@ Flickable {
         {
             call: "brightness up|down",
             what: "Backlight, with the OSD"
+        },
+        {
+            call: "player play-pause|next|previous|stop",
+            what: "The active media player"
+        },
+        {
+            call: "playerVolume up|down",
+            what: "The player's own volume"
         },
         {
             call: "sleepDisplays",

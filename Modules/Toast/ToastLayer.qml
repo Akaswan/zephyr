@@ -1,6 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+// For NotificationUrgency, used below to decide whether a popup is a "bad" toast.
+// Without it that expression threw a ReferenceError on every notification and every
+// critical one was rendered as ordinary -- the long-standing warning in `qs log`.
+import Quickshell.Services.Notifications
 import Quickshell.Wayland
 import qs.Config
 import qs.Services
@@ -60,6 +64,36 @@ PanelWindow {
         height: stack.height
     }
 
+    // Whether an open drop panel is actually in the way of this stack.
+    //
+    // Three separate conditions, and only the last one used to be checked -- so a Hub
+    // open on the *other* monitor pushed this monitor's notifications down by the height
+    // of a panel that was not on screen, which is the "imaginary hub window" the toasts
+    // were queueing under. And a panel open on this monitor pushed them down by
+    // `Theme.panelHeight` even when the panel had sized itself to a much shorter
+    // content height, or was anchored to the opposite edge.
+    readonly property bool panelOnThisScreen: Panels.anyOpen && Panels.screen === win.screen
+
+    // The open panel's horizontal extent, in this window's coordinates. Both surfaces
+    // are full-output, so no mapping is needed -- but this one ignores the bar's
+    // exclusive zone (see `exclusionMode` above) and the panel does not, which is why
+    // the vertical arithmetic below has to add the bar back in.
+    readonly property real panelLeft: {
+        if (Panels.openPanelAlign === "left")
+            return Theme.barSideInset;
+        if (Panels.openPanelAlign === "center")
+            return (win.width - Panels.openPanelWidth) / 2;
+        return win.width - Theme.barSideInset - Panels.openPanelWidth;
+    }
+
+    readonly property bool panelInTheWay: {
+        if (!win.panelOnThisScreen || Panels.openPanelHeight <= 0)
+            return false;
+        const toastLeft = win.width - Theme.barSideInset - Theme.toastWidth;
+        const toastRight = win.width - Theme.barSideInset;
+        return win.panelLeft + Panels.openPanelWidth > toastLeft && win.panelLeft < toastRight;
+    }
+
     ColumnLayout {
         id: stack
 
@@ -70,10 +104,14 @@ PanelWindow {
             right: parent.right
             rightMargin: Theme.barSideInset
 
-            // Below the bar normally, and below an open drop panel when there is one. Both live in
-            // the top-right corner, and a toast hidden behind the Hub is a toast you never see --
-            // which for a prompt that is waiting on an answer is the whole feature failing.
-            topMargin: Panels.anyOpen ? Theme.barGap * 2 + Theme.barItemHeight + Theme.panelHeight + Theme.spaceCard : Theme.barGap * 2 + Theme.barItemHeight
+            // Below the bar normally, and below an open drop panel when one is genuinely
+            // overlapping this corner. A toast hidden behind the Hub is a toast you never
+            // see -- which for a prompt that is waiting on an answer is the whole feature
+            // failing -- but a toast pushed below a panel that is not there is just as bad.
+            //
+            // `barGap * 2 + barItemHeight` is the bar's exclusive zone plus niri's outer
+            // gap: the line application windows and the drop-panels start at.
+            topMargin: Theme.barGap * 2 + Theme.barItemHeight + (win.panelInTheWay ? Panels.openPanelHeight + Theme.spaceCard : 0)
 
             Behavior on topMargin {
                 NumberAnimation {

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import Quickshell.Networking
 import qs.Config
 import qs.Services
 import qs.Widgets
@@ -19,9 +18,10 @@ import qs.Widgets
 Card {
     id: root
 
-    // The card header names whichever link is actually carrying traffic, the same
-    // ethernet-over-wifi priority StatusPill.qml uses in the bar.
-    icon: root.ethernetDevice?.connected ? "lan" : "wifi"
+    // The card header names whichever link is actually carrying traffic, and says
+    // whether it reaches anything -- both from Services/Net.qml, which the bar pill
+    // reads too, so the two cannot disagree.
+    icon: Net.icon
     title: "NETWORK"
 
     // "" | "wifi" | "ethernet" | "bluetooth" | "vpn"
@@ -31,17 +31,15 @@ Card {
         root.open = root.open === name ? "" : name;
     }
 
-    readonly property var devices: (Networking.devices?.values ?? []).filter(d => d)
-    readonly property var wifiDevice: root.devices.find(d => d.type === DeviceType.Wifi) ?? null
-    // `Wired`, not `Ethernet` -- see the same note in Modules/Bar/StatusPill.qml. With the
-    // wrong spelling this tile was permanently invisible.
-    readonly property var ethernetDevice: root.devices.find(d => d.type === DeviceType.Wired) ?? null
-
-    readonly property var activeWifi: (root.wifiDevice?.networks?.values ?? []).find(n => n && n.connected) ?? null
+    readonly property var wifiDevice: Net.wifiDevice
+    readonly property var ethernetDevice: Net.wiredDevice
+    readonly property var activeWifi: Net.activeWifi
 
     headerContent: Text {
-        text: Networking.connectivity === NetworkConnectivity.Full ? "Online" : "Limited"
-        color: Networking.connectivity === NetworkConnectivity.Full ? Theme.fgDim : Theme.warn
+        // Four states, not two. "Limited" as the catch-all read as a fault whenever
+        // NetworkManager simply had no verdict yet.
+        text: Net.status
+        color: Net.online ? Theme.fgDim : Theme.warn
         font.family: Theme.fontFamily
         font.pixelSize: Theme.textMeta
     }
@@ -52,10 +50,10 @@ Card {
 
         Tile {
             Layout.preferredWidth: 1
-            icon: Networking.wifiEnabled ? "wifi" : "wifi_off"
+            icon: Net.wifiEnabled ? "wifi" : "wifi_off"
             label: "Wi-Fi"
             value: {
-                if (!Networking.wifiEnabled)
+                if (!Net.wifiEnabled)
                     return "Off";
                 return root.activeWifi?.name ?? "Not connected";
             }
@@ -64,7 +62,7 @@ Card {
             expandable: true
             expanded: root.open === "wifi"
 
-            onClicked: Networking.wifiEnabled = !Networking.wifiEnabled
+            onClicked: Net.toggleWifi()
             onExpandToggled: root.toggleSection("wifi")
         }
 

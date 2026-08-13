@@ -8,6 +8,24 @@ import qs.Widgets
 // Every network the last scan found, connected-first then known-first then by signal.
 // Tapping Connect on an unknown secured network drops down a password field rather than
 // connecting blind.
+//
+// Three things had to be true before this was usable at all, and none of them were:
+//
+// 1. The list has to hold still while you type in it. `networks` is a JS array, and a
+//    Repeater rebuilds *every* delegate when the array instance changes -- so a signal
+//    strength update (they arrive constantly, and continuously while scanning) destroyed
+//    the password field mid-word, along with whatever had been typed into it. The list is
+//    frozen while a password row is open, which is the entire fix; see `displayed`.
+// 2. The surface has to actually hold the keyboard. OnDemand is what a layer surface
+//    normally wants, but niri hands an on-demand surface keyboard focus when it *maps* --
+//    switching a mapped surface to OnDemand does not retroactively focus it, so keys kept
+//    going to the window underneath. The claim now asks for Exclusive (see
+//    Widgets/DropPanel.qml), which is unconditional, and the click that opened the field
+//    has already happened so it costs nothing on the way in.
+// 3. A wrong password has to say so. NetworkManager asks a *secret agent* for credentials
+//    when a connection has none, and DMS was running one -- which is why "Connect" used to
+//    put a foreign dialog on screen. With that gone, nothing else would have reported a
+//    failure at all.
 ColumnLayout {
     id: root
 
@@ -19,6 +37,10 @@ ColumnLayout {
     // Which network (by SSID) currently has its password field open.
     property string pendingSsid: ""
 
+    // Why the last attempt failed, by SSID, so the row that failed is the row that says
+    // so. Cleared when that row is reopened.
+    property var failures: ({})
+
     readonly property var networks: {
         const ns = (root.wifiDevice?.networks?.values ?? []).filter(n => n);
         return ns.slice().sort((a, b) => {
@@ -29,6 +51,14 @@ ColumnLayout {
             return (b.signalStrength ?? 0) - (a.signalStrength ?? 0);
         });
     }
+
+    // The model the Repeater actually gets. Held at whatever it was the moment a password
+    // row opened: re-sorting under an open field rebuilds the delegate that owns it.
+    property var frozen: null
+
+    onPendingSsidChanged: root.frozen = root.pendingSsid === "" ? null : root.networks
+
+    readonly property var displayed: root.frozen ?? root.networks
 
     function signalIcon(net): string {
         // Once associated, just show full bars. A network's own signalStrength can lag or
@@ -60,9 +90,48 @@ ColumnLayout {
             return "Working…";
         if (net.connected)
             return "Connected";
+        if (root.failures[net.name])
+            return root.failures[net.name];
         if (net.known)
             return "Saved";
         return root.isSecure(net) ? "Secured" : "Open";
+    }
+
+    function describeFailure(reason): string {
+        switch (reason) {
+        case ConnectionFailReason.NoSecrets:
+            return "Wrong password";
+        case ConnectionFailReason.WifiAuthTimeout:
+            return "Authentication timed out";
+        case ConnectionFailReason.WifiNetworkLost:
+            return "Network went away";
+        case ConnectionFailReason.WifiClientDisconnected:
+            return "Disconnected";
+        }
+        return "Could not connect";
+    }
+
+    function noteFailure(ssid: string, reason) {
+        const next = Object.assign({}, root.failures);
+        next[ssid] = root.describeFailure(reason);
+        root.failures = next;
+    }
+
+    function clearFailure(ssid: string) {
+        if (root.failures[ssid] === undefined)
+            return;
+        const next = Object.assign({}, root.failures);
+        delete next[ssid];
+        root.failures = next;
+    }
+
+    // Opening a password row also stops the scan. Not only to hold the list still -- the
+    // freeze above does that -- but because a scan is a radio sweep, and re-associating
+    // while one is in flight is how an authentication attempt times out for no reason.
+    function askFor(net) {
+        Net.setScanning(false);
+        root.clearFailure(net.name);
+        root.pendingSsid = net.name;
     }
 
     // The scanner is NetworkManager's state, not ours: nothing about this section going
@@ -70,8 +139,7 @@ ColumnLayout {
     // rest of the session. Stopped on every way out -- collapsing the tile, closing the
     // panel -- and the half-typed password goes with it.
     function stopScan() {
-        if (root.wifiDevice)
-            root.wifiDevice.scannerEnabled = false;
+        Net.setScanning(false);
         root.pendingSsid = "";
     }
 
@@ -94,22 +162,21 @@ ColumnLayout {
         }
 
         Chip {
-            visible: Networking.wifiEnabled
+            visible: Net.wifiEnabled
             primary: true
-            icon: root.wifiDevice?.scannerEnabled ? "wifi_find" : "sync"
-            label: root.wifiDevice?.scannerEnabled ? "Scanning" : "Scan"
-            onClicked: if (root.wifiDevice)
-                root.wifiDevice.scannerEnabled = !root.wifiDevice.scannerEnabled
+            icon: Net.scanning ? "wifi_find" : "sync"
+            label: Net.scanning ? "Scanning" : "Scan"
+            onClicked: Net.setScanning(!Net.scanning)
         }
 
         Toggle {
-            checked: Networking.wifiEnabled
-            onToggled: Networking.wifiEnabled = !Networking.wifiEnabled
+            checked: Net.wifiEnabled
+            onToggled: Net.toggleWifi()
         }
     }
 
     Repeater {
-        model: Networking.wifiEnabled ? root.networks : []
+        model: Net.wifiEnabled ? root.displayed : []
 
         delegate: ColumnLayout {
             id: netCol
@@ -122,13 +189,28 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 4
 
+            // The only place a failed attempt is reported now that no secret agent is
+            // running to do it. Bound per delegate rather than per section because the
+            // signal is on the network object.
+            Connections {
+                target: netCol.modelData
+
+                function onConnectionFailed(reason) {
+                    root.noteFailure(netCol.modelData.name, reason);
+                    // Straight back to the field with the wrong password in it, which is
+                    // the only useful next step and saves a second tap on Connect.
+                    if (reason === ConnectionFailReason.NoSecrets && root.isSecure(netCol.modelData))
+                        root.pendingSsid = netCol.modelData.name;
+                }
+            }
+
             ListRow {
                 icon: root.signalIcon(netCol.modelData)
                 label: netCol.modelData.name
                 sub: root.statusOf(netCol.modelData)
                 on: netCol.modelData.connected
                 interactive: false
-                last: netCol.index === root.networks.length - 1
+                last: netCol.index === root.displayed.length - 1
 
                 trailing: [
                     MaterialIcon {
@@ -147,9 +229,13 @@ ColumnLayout {
                                 return;
                             }
                             if (!netCol.modelData.known && root.isSecure(netCol.modelData)) {
-                                root.pendingSsid = netCol.expanded ? "" : netCol.modelData.name;
+                                if (netCol.expanded)
+                                    root.pendingSsid = "";
+                                else
+                                    root.askFor(netCol.modelData);
                                 return;
                             }
+                            root.clearFailure(netCol.modelData.name);
                             netCol.modelData.connect();
                         }
                     },
@@ -176,10 +262,20 @@ ColumnLayout {
                 // Unlike a filter field, this row exists for every network in the list and
                 // only becomes usable when its network is the expanded one -- so the
                 // keyboard claim follows visibility, not lifetime.
-                onVisibleChanged: Panels.wantKeyboard(pwRow, pwRow.visible)
+                onVisibleChanged: {
+                    Panels.wantKeyboard(pwRow, pwRow.visible);
+                    // `inputFocus: true` alone sets the item's focus flag; the window has
+                    // only just been given keyboard focus, so the focus object has to be
+                    // claimed explicitly or the first keystrokes go nowhere.
+                    if (pwRow.visible)
+                        Qt.callLater(() => pwField.input.forceActiveFocus());
+                }
                 Component.onDestruction: Panels.wantKeyboard(pwRow, false)
 
                 function submit() {
+                    if (pwField.text.length === 0)
+                        return;
+                    root.clearFailure(netCol.modelData.name);
                     netCol.modelData.connectWithPsk(pwField.text);
                     root.pendingSsid = "";
                 }
@@ -208,7 +304,7 @@ ColumnLayout {
     Note {
         Layout.bottomMargin: 2
         centered: true
-        visible: !Networking.wifiEnabled || root.networks.length === 0
-        text: !Networking.wifiEnabled ? "Wi-Fi is off" : ((root.wifiDevice?.scannerEnabled ?? false) ? "Scanning…" : "No networks found — tap Scan")
+        visible: !Net.wifiEnabled || root.displayed.length === 0
+        text: !Net.wifiEnabled ? "Wi-Fi is off" : (Net.scanning ? "Scanning…" : "No networks found — tap Scan")
     }
 }

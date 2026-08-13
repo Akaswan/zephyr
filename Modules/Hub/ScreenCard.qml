@@ -134,6 +134,20 @@ Card {
         }
     }
 
+    // Same treatment as the wlsunset row below: an unavailable groove says why. This one
+    // used to be the shell's most confusing dead control -- the service was pointed at a
+    // backlight device that does not exist on this machine, so the slider was greyed out
+    // with nothing anywhere saying so.
+    ListRow {
+        visible: !Brightness.ready
+        interactive: false
+        filled: false
+        last: NightLight.available
+        icon: "info"
+        label: "No usable backlight found"
+        sub: "Nothing under /sys/class/backlight is attached to a panel"
+    }
+
     // The one case where a tile cannot act: wlsunset is not installed. Said with the fix
     // rather than left as a dead control -- and unfilled, because it sits on the card rather
     // than in a well.

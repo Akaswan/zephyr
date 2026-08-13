@@ -75,7 +75,7 @@ Singleton {
     }
 
     // Anything below being live means the file follows it without a nudge.
-    readonly property var watched: [Settings.gaps, Settings.borderWidth, Settings.focusRingWidth, Settings.cornerRadius, Settings.outputs, Settings.mouseSpeed, Settings.mouseAccel, Settings.touchpadSpeed, Settings.touchpadAccel, Settings.naturalScroll, Settings.tapToClick, Settings.scrollMethod, Settings.clickMethod, Colors.primary, Colors.outline, Colors.error, Colors.surfaceContainer]
+    readonly property var watched: [Settings.gaps, Settings.borderWidth, Settings.focusRingWidth, Settings.cornerRadius, Settings.outputs, Settings.mouseSpeed, Settings.mouseAccel, Settings.mouseScrollFactor, Settings.touchpadSpeed, Settings.touchpadAccel, Settings.touchpadScrollFactor, Settings.naturalScroll, Settings.tapToClick, Settings.touchpadDisableWhileTyping, Settings.scrollMethod, Settings.clickMethod, Colors.primary, Colors.outline, Colors.error, Colors.surfaceContainer]
 
     onWatchedChanged: root.write()
 
@@ -144,10 +144,14 @@ Singleton {
         L.push("    mouse {");
         L.push(`        accel-speed ${Settings.mouseSpeed.toFixed(2)}`);
         L.push(`        accel-profile "${Settings.mouseAccel}"`);
+        L.push(`        scroll-factor ${Settings.mouseScrollFactor.toFixed(2)}`);
         L.push("    }");
         L.push("    touchpad {");
         L.push(`        accel-speed ${Settings.touchpadSpeed.toFixed(2)}`);
         L.push(`        accel-profile "${Settings.touchpadAccel}"`);
+        // Scroll distance, not pointer speed -- accel-speed above leaves scroll
+        // deltas untouched, so this is the only knob that makes a flick travel less.
+        L.push(`        scroll-factor ${Settings.touchpadScrollFactor.toFixed(2)}`);
         // These are presence flags in KDL, not booleans: niri enables the
         // behaviour if the node is there and disables it if it is not. Emitting
         // `natural-scroll false` is a parse error, not an "off".
@@ -155,6 +159,8 @@ Singleton {
             L.push("        natural-scroll");
         if (Settings.tapToClick)
             L.push("        tap");
+        if (Settings.touchpadDisableWhileTyping)
+            L.push("        dwt");
         L.push(`        scroll-method "${Settings.scrollMethod}"`);
         L.push(`        click-method "${Settings.clickMethod}"`);
         L.push("    }");

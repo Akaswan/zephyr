@@ -632,3 +632,43 @@ The spot is declared **inside the delegate**, so it paints over the sliding hove
 selection surfaces, and it fades to zero opacity whenever `slot.active` or
 `root.hoveredIndex === slot.index`. That is what keeps it from covering them; do not move
 it above `wsRow` and do not switch it to `visible:`, which would kill the crossfade.
+
+## Trackpad scroll speed, and why config.kdl's input block is a trap
+
+`config.kdl` has its own `input { touchpad { … } }` and it is **dead**. `zephyr.kdl` is
+included last, declares a second `input` block, and niri takes the later one whole —
+so every key in config.kdl's touchpad block is discarded, not merged. Worse, `zephyr.kdl`
+is `NiriWrite`'s generated file, rewritten in full on any watched change: a hand-added
+line there survives until the next theme change and then silently vanishes. Anything
+niri-input-shaped therefore has to go through `Settings` → `NiriWrite.watched` →
+`_emit()`, never into either file by hand. A comment marking the dead block is in
+config.kdl.
+
+`Settings.touchpadScrollFactor` / `Settings.mouseScrollFactor` (default 1.0) emit
+niri's `scroll-factor`, edited by the two "Scroll speed" grooves in
+`Modules/Settings/InputPage.qml`. This is a **separate knob from `accel-speed`** and the
+distinction is the thing to keep straight: libinput's pointer acceleration does not
+touch scroll deltas at all, so no value of the Speed slider will ever change how far a
+two-finger flick travels. That is why they are adjacent sliders with the scroll one
+labelled in `×`.
+
+`InputPage.qml` scrolls now (the BarPage/KeybindsPage `Flickable` shape — see quirk 1);
+the two extra grooves put it past the settings well's ~612px.
+
+`Settings.touchpadDisableWhileTyping` (default **true**) emits niri's `dwt` presence
+flag next to `tap` — "Ignore while typing" on InputPage. Not the same knob as libinput's
+palm detection, which is automatic and size-based: `dwt` suppresses the pad for a moment
+after each keystroke, which is the one that stops a thumb from moving the caret
+mid-sentence. It is a presence flag, so there is no `dwt false` to write.
+
+`Widgets/WheelBoost.qml` is the other half of that setting. A low `scroll-factor` scales
+the axis deltas every client receives, and a Qt `Flickable` spends them linearly — one
+scrolled pixel per delivered pixel — where GTK and the browsers run kinetic acceleration
+on top and quietly hide the same factor. At 0.10 the shell's panels were unusable while
+Firefox still felt fine. So every Flickable in the shell (the five settings pages and
+`NotifPanel`'s history ListView) declares `WheelBoost { flick: <the flickable> }`, which
+divides the factor back out, clamped to `[1, 10]`. It must be handed its Flickable
+explicitly: Flickable's default property reparents what it is given onto `contentItem`,
+so `parent` inside it is the moving content, not the viewport that owns `contentY`. It
+handles only the continuous `pixelDelta` path and hands a discrete mouse wheel back
+unaccepted, so notch feel stays as Qt tuned it.

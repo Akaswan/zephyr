@@ -1,0 +1,220 @@
+/*
+ * Zephyr's explicit GTK3/GTK4 palette layer.
+ *
+ * Appended after the base GTK template (see `append_template` in bin/zephyr-theme),
+ * which exports the standard named GTK colour roles. Those names are enough for
+ * Adwaita-derived applications and not enough for anything that bakes literal colours
+ * into its own theme -- which is most GTK3 themes' file views, sidebars and, crucially,
+ * their *dialogs*.
+ *
+ * Two things live here:
+ *
+ *   1. Thunar. It is the shell's file manager (Settings.fileManager), and under a
+ *      third-party GTK3 theme its shortcuts pane and file view do not follow the named
+ *      roles at all.
+ *   2. Dialogs, menus and popovers, for NEEDS_CHANGING items 31/34 -- the "ugly popups"
+ *      from Brave and VS Code. Those are the applications' own windows and no shell can
+ *      redraw them, but almost all of them are GTK: the portal file chooser, the
+ *      print dialog, GTK message dialogs, and Chromium's native dialogs. Giving those
+ *      nodes the wallpaper palette and the shell's corner radius is what "in line with
+ *      the theme" can actually mean from out here.
+ *
+ * {{radius}} is niri's own geometry-corner-radius, passed in by zephyr-theme, so a
+ * dialog's corners match every window on screen rather than being a second opinion.
+ */
+
+/* Window chrome: toolbar, path bar, sidebar and the space around file views. */
+window.background,
+.background,
+.thunar {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+}
+
+headerbar,
+.titlebar,
+toolbar,
+.toolbar,
+menubar,
+.menubar,
+.location-buttons,
+.thunar .location-buttons {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
+}
+
+paned > separator,
+separator,
+.separator {
+  background-color: {{colors.outline.default.hex}};
+}
+
+/* Thunar's shortcuts/tree panes and the standard file views. */
+.sidebar,
+.shortcuts-pane,
+.thunar .sidebar,
+.thunar .shortcuts-pane,
+.thunar .view,
+.thunar .standard-view,
+treeview.view,
+iconview.view,
+.view {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+}
+
+.sidebar row:hover,
+.shortcuts-pane row:hover,
+treeview.view:hover,
+iconview.view:hover,
+.view:hover {
+  background-color: {{colors.surface_container_high.default.hex}};
+}
+
+.sidebar row:selected,
+.shortcuts-pane row:selected,
+treeview.view:selected,
+treeview.view:selected:focus,
+iconview.view:selected,
+iconview.view:selected:focus,
+.view:selected,
+.view:selected:focus {
+  color: {{colors.on_primary_container.default.hex}};
+  background-color: {{colors.primary_container.default.hex}};
+}
+
+entry,
+spinbutton,
+combobox button,
+button,
+notebook > stack,
+popover.background,
+menu,
+menuitem {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
+  border-color: {{colors.outline.default.hex}};
+}
+
+button:hover,
+combobox button:hover,
+menuitem:hover,
+menuitem:active {
+  color: {{colors.on_primary.default.hex}};
+  background-color: {{colors.primary.default.hex}};
+}
+
+entry:focus,
+spinbutton:focus {
+  border-color: {{colors.primary.default.hex}};
+  box-shadow: inset 0 0 0 1px {{colors.primary.default.hex}};
+}
+
+scrollbar slider {
+  background-color: {{colors.outline.default.hex}};
+}
+
+scrollbar slider:hover,
+scrollbar slider:active {
+  background-color: {{colors.primary.default.hex}};
+}
+
+/* -------------------------------------------------------------------------
+ * Dialogs. Items 31/34.
+ *
+ * `dialog`/`messagedialog` cover GTK3 and GTK4; `window.dialog` catches the ones
+ * built as a plain window with the dialog style class, which the portal file chooser
+ * is. Radius on the toplevel *and* on `decoration` because GTK3 draws the rounded
+ * shape on the decoration node and GTK4 on the window.
+ */
+dialog,
+messagedialog,
+window.dialog,
+window.messagedialog,
+.dialog-vbox,
+dialog > box,
+messagedialog > box {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
+}
+
+dialog decoration,
+messagedialog decoration,
+window.dialog decoration,
+dialog,
+messagedialog {
+  border-radius: {{radius}}px;
+}
+
+/* The action row at the bottom of a message dialog: flat buttons on a slightly
+ * recessed strip, the same relationship the shell's own cards have. */
+messagedialog .dialog-action-box,
+messagedialog .dialog-action-area,
+dialog .dialog-action-box,
+dialog .dialog-action-area {
+  background-color: {{colors.surface.default.hex}};
+  border-top: 1px solid {{colors.outline.default.hex}};
+}
+
+messagedialog button,
+dialog button {
+  border-radius: {{radius}}px;
+}
+
+/* The affirmative button in a dialog carries the accent, and a destructive one the
+ * error colour -- the same two exceptions the shell allows itself. */
+dialog button.suggested-action,
+messagedialog button.suggested-action,
+button.suggested-action {
+  color: {{colors.on_primary.default.hex}};
+  background-color: {{colors.primary.default.hex}};
+  border-color: {{colors.primary.default.hex}};
+}
+
+dialog button.destructive-action,
+messagedialog button.destructive-action,
+button.destructive-action {
+  color: {{colors.on_error.default.hex}};
+  background-color: {{colors.error.default.hex}};
+  border-color: {{colors.error.default.hex}};
+}
+
+/* Menus and popovers, which is what a right-click anywhere lands in. */
+popover,
+popover.background,
+popover > contents,
+menu,
+.menu,
+.context-menu {
+  border-radius: {{radius}}px;
+  border: 1px solid {{colors.outline.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
+}
+
+popover > arrow {
+  background-color: {{colors.surface_container.default.hex}};
+  border-color: {{colors.outline.default.hex}};
+}
+
+/* Tooltips. Small, and the one GTK node that is dark-on-dark by default under a
+ * light palette. */
+tooltip,
+tooltip.background {
+  border-radius: {{radius}}px;
+  color: {{colors.on_surface_variant.default.hex}};
+  background-color: {{colors.surface_container_high.default.hex}};
+}
+
+/* Progress and check/radio marks, so a dialog that has any is not the one place a
+ * stock blue shows up. */
+progressbar progress,
+levelbar block.filled {
+  background-color: {{colors.primary.default.hex}};
+}
+
+check:checked,
+radio:checked {
+  color: {{colors.on_primary.default.hex}};
+  background-color: {{colors.primary.default.hex}};
+  border-color: {{colors.primary.default.hex}};
+}

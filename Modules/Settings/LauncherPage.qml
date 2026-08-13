@@ -20,6 +20,10 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     acceptedButtons: Qt.LeftButton
 
+    WheelBoost {
+        flick: root
+    }
+
     readonly property var sources: [
         {
             key: "apps",

@@ -31,6 +31,7 @@ Singleton {
             root.close();
             return;
         }
+        root.hubIntent = "";
         root.screen = scr;
         root.open = which;
     }
@@ -38,6 +39,19 @@ Singleton {
     function show(which: string, scr) {
         root.screen = scr ?? root.screen;
         root.open = which;
+    }
+
+    // Why the Hub was opened, when it was opened for one card in particular. Read by
+    // that card at construction time -- the panel's content is built on open and torn
+    // down on close, so a card can decide its initial state from this and never has to
+    // reset it.
+    //
+    // "" is the ordinary case: opened by its pill, nothing in particular wanted.
+    property string hubIntent: ""
+
+    function showFor(which: string, intent: string, scr) {
+        root.hubIntent = intent;
+        root.show(which, scr);
     }
 
     function close() {
@@ -48,6 +62,20 @@ Singleton {
         // later.
         root.keyboardClaimants = [];
     }
+
+    // ---- where the open panel actually is --------------------------------
+    // Published by Widgets/DropPanel.qml while it is the open one, for anything that
+    // has to get out of its way -- today that is the toast stack.
+    //
+    // Reported rather than assumed, because the four numbers a reader would guess are
+    // all wrong at least some of the time: the panels are not all `Theme.panelWidth`
+    // wide (the media panel is narrower), three different edges are anchored, and the
+    // ones that size to their content (Hub, Calendar, Media) are usually well short of
+    // `Theme.panelHeight`. ToastLayer used to assume the maximum of all of them and
+    // pushed notifications down past the bottom of a panel that was not there.
+    property real openPanelHeight: 0
+    property real openPanelWidth: 0
+    property string openPanelAlign: "right"
 
     // ---- keyboard focus --------------------------------------------------
     // Items inside a panel that need real key events: a Wi-Fi password field,

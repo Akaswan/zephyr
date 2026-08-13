@@ -24,6 +24,10 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     acceptedButtons: Qt.LeftButton
 
+    WheelBoost {
+        flick: root
+    }
+
     readonly property var modules: [
         {
             key: "workspaces",

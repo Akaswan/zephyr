@@ -368,7 +368,7 @@ Singleton {
                 const f = Settings.launcherFileRecentFirst ? root.fileFrecency(path) : 0;
                 scored.push({
                     result: {
-                        kind: "file",
+                        kind: file.folder ? "folder" : "file",
                         icon: file.folder ? "folder" : "draft",
                         title: title,
                         subtitle: root.shortPath(path),
@@ -469,6 +469,15 @@ Singleton {
         case "file":
             root.recordFileUse(item.payload);
             Quickshell.execDetached(["xdg-open", item.payload]);
+            break;
+        // A folder goes to the file manager by name rather than through xdg-open. Same
+        // destination when the mime default agrees, but this is the one result kind
+        // where the shell has an opinion of its own (Settings.fileManager) and should
+        // not be second-guessed by whatever last registered for inode/directory --
+        // which on this machine was kitty, so every folder result opened a terminal.
+        case "folder":
+            root.recordFileUse(item.payload);
+            Quickshell.execDetached([Settings.fileManager, item.payload]);
             break;
         case "window":
             Quickshell.execDetached(["niri", "msg", "action", "focus-window", "--id", String(item.payload)]);

@@ -91,17 +91,55 @@ ColumnLayout {
             id: stream
             required property var modelData
 
+            readonly property string detail: Audio.streamDetail(stream.modelData)
+
             Layout.fillWidth: true
             spacing: 2
 
-            Text {
+            // Application and stream on one line, the application at full weight and the
+            // stream dim after the shell's separator dot. Two lines was the alternative
+            // and it doubles the height of a mixer that can easily hold six rows.
+            //
+            // The dim half is what makes this usable with a browser open: every Brave tab
+            // used to render as the word "Brave", so the only way to find the right
+            // slider was to drag one and listen. `Audio.streamDetail` returns "" when it
+            // has nothing true to say, and the row then collapses back to just the
+            // application name rather than inventing something.
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.leftMargin: 2
-                text: Audio.appLabel(stream.modelData)
-                color: Theme.fg
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.textMeta
-                elide: Text.ElideRight
+                spacing: Theme.gapTight
+
+                Text {
+                    // Capped rather than filled: the application name is the shorter and
+                    // less informative half, so when the row is tight the tab title is
+                    // what should survive.
+                    Layout.maximumWidth: stream.width * 0.45
+                    text: Audio.appName(stream.modelData)
+                    color: Theme.fg
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.textMeta
+                    elide: Text.ElideRight
+                }
+
+                Dot {
+                    Layout.alignment: Qt.AlignVCenter
+                    visible: stream.detail !== ""
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: stream.detail !== ""
+                    text: stream.detail
+                    color: Theme.fgDim
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.textMeta
+                    elide: Text.ElideRight
+                }
+
+                Item {
+                    Layout.fillWidth: stream.detail === ""
+                }
             }
 
             Groove {

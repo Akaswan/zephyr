@@ -17,7 +17,11 @@ Card {
     icon: "content_paste"
     title: "CLIPBOARD"
 
-    property bool expanded: false
+    // Starts expanded when the Hub was opened *for* the clipboard -- the Mod+V keybind,
+    // which used to open a DMS window of its own. The card is destroyed on panel close
+    // (DropPanel builds its content on open), so this is read once at construction and
+    // does not need clearing.
+    property bool expanded: Panels.hubIntent === "clipboard"
     property string query: ""
 
     // Capped rather than scrolled. The Hub is a glance surface and a panel that grows to

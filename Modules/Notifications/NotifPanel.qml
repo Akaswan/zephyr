@@ -97,11 +97,18 @@ DropPanel {
                     pad: 4
 
                     ListView {
+                        id: historyList
+
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         implicitHeight: 280
 
                         clip: true
+
+                        WheelBoost {
+                            flick: historyList
+                        }
+
                         spacing: 2
                         model: Notifs.history
                         boundsBehavior: Flickable.StopAtBounds

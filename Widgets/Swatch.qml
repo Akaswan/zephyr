@@ -50,7 +50,11 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
-        width: root.selected ? root.size - 7 : root.size - 2
+        // Both diameters are an EVEN number smaller than the ring's, so the
+        // centring offset is a whole pixel. Anchor centring rounds a half-pixel
+        // offset down, and an odd difference (the old `size - 7`) therefore put the
+        // chip half a pixel up and to the left -- plainly off-centre inside a 2px ring.
+        width: root.selected ? root.size - 8 : root.size - 2
         height: width
         radius: width / 2
         color: root.swatch

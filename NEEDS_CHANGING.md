@@ -23,11 +23,15 @@
 - [DONE] the things in the top bar are all different colors
 - for atmospheric the workspaces pill in the top left looks like it doesn't fit in with the rest of the pills, theres like not really glow affects, theres not really transparency, etc.
 - [DONE] The wallpaper picker is way to primitive right now, it should be at the top of the theme page, it should have previews of each wallpaper, along with the wallpaper thats chosen right now. It should be like a scrolling thing that has nice transitions colors etc. It should just feel natural. 
-- The theme page itself is also pretty disorganized, like things are just jumbled around there and not really put into their right place.
-- The pallete generator script should also give multiple primary colors to choose from no? When you have a pallete source be the wallpaper, give the opportunity to choose from the diff primary colors the thing gives, while still choosing the best one to be the default. Also if a user clicks on a specific primary color or algorithm of their liking for that specific wallpaper, save that choice and reload it next time the wallpaper is chosen.
-- If theres multiple Audio players running in brave, instead of calling it by like the tab name or something theyre all just called brave. This is specifically in the hub audio expansion window.
-- If you set one audio level to a specific level for an app like brave, then open up another audio player in the same one, it will be set to that audio level
-- I installed thunar and I want it to be the main file explorer. So do that, and also make it update its style along with the theme and style etc.
-- Pop ups from apps like vscode look really ugly, can we get rid of them, and replace them with ones in the style of this shell?
-- If the hub/g14 is open in one monitor, and you get a notification in the other, it shows up like down below an imaginary hub/g14 window
-- The hub pill internet icon doesn't reflect the current internet state
+- [DONE] The theme page itself is also pretty disorganized, like things are just jumbled around there and not really put into their right place.
+- [DONE] The pallete generator script should also give multiple primary colors to choose from no? When you have a pallete source be the wallpaper, give the opportunity to choose from the diff primary colors the thing gives, while still choosing the best one to be the default. Also if a user clicks on a specific primary color or algorithm of their liking for that specific wallpaper, save that choice and reload it next time the wallpaper is chosen.
+- [DONE] If theres multiple Audio players running in brave, instead of calling it by like the tab name or something theyre all just called brave. This is specifically in the hub audio expansion window.
+- [DONE] If you set one audio level to a specific level for an app like brave, then open up another audio player in the same one, it will be set to that audio level
+- [DONE] I installed thunar and I want it to be the main file explorer. So do that, and also make it update its style along with the theme and style etc.
+- [DONE] Pop ups from apps like vscode look really ugly, can we get rid of them, and replace them with ones in the style of this shell?
+- [DONE] If the hub/g14 is open in one monitor, and you get a notification in the other, it shows up like down below an imaginary hub/g14 window
+- [DONE] The hub pill internet icon doesn't reflect the current internet state
+- [DONE] The pop up for things like brave and vscode are all like ugly. For example in vscode you click like save and commit changes, then a pop up comes up that is ugly, and isn't in line with the theme. Needs to be in line with the theme.
+- [DONE] The wifi picker doesn't really work that well. I tried to connect to a wifi and like I couldn't write the password, and when I clicked connect it just opened a DMS window for it.
+- [DONE] I want to get rid of all DMS integration, some examples of this is like the keybinds, and the wifi stuff, and like the brightness and volume pop ups that show when you change the brightness or volume from the keyboard.
+- [DONE] In this state right now I can't change the brightness through the hub window.

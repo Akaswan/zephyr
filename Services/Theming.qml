@@ -54,10 +54,46 @@ Singleton {
     }
 
     // ---- triggers --------------------------------------------------------
+    // A wallpaper carries its own colour choice. If this image has been themed before,
+    // the algorithm and accent it was themed with come back with it -- otherwise the
+    // accent falls back to "whatever the algorithm picks", which is what a wallpaper
+    // nobody has had an opinion about should get.
+    //
+    // Restoring before regenerating, not after, so this is one palette run and not two.
     function onWallpaperChanged(path: string) {
         if (Settings.themeSource !== "wallpaper")
             return;
+        root.recallChoice(path);
         root.regenerate();
+    }
+
+    function recallChoice(path: string) {
+        const saved = Settings.themeWallpaperChoices[path];
+        if (saved) {
+            if (saved.algo && saved.algo !== Settings.themeAlgo)
+                Settings.set("themeAlgo", saved.algo);
+            const hue = saved.primaryHue ?? -1;
+            if (hue !== Settings.themePrimaryHue)
+                Settings.set("themePrimaryHue", hue);
+            return;
+        }
+        // The algorithm is a standing preference and survives; the accent is a choice
+        // about one image's colours and does not. Carrying a hue over to an image that
+        // has no colour anywhere near it is how you get an accent from the last
+        // wallpaper on this one.
+        if (Settings.themePrimaryHue !== -1)
+            Settings.set("themePrimaryHue", -1);
+    }
+
+    // Remember what the current wallpaper was last themed with. Only for the wallpaper
+    // source: a manual accent or a pinned palette is not a fact about an image.
+    function rememberChoice() {
+        if (Settings.themeSource !== "wallpaper" || Settings.wallpaper === "")
+            return;
+        Settings.setIn("themeWallpaperChoices", Settings.wallpaper, {
+            algo: Settings.themeAlgo,
+            primaryHue: Settings.themePrimaryHue
+        });
     }
 
     // Light/dark is a re-render, not a regeneration: palette-gen already emits
@@ -71,7 +107,7 @@ Singleton {
             return;
         root.busy = true;
 
-        const args = [root.helper, "apply", "--out", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(",")];
+        const args = [root.helper, "apply", "--out", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)];
 
         if (Settings.themeSource === "manual") {
             args.push("--accent", Settings.themeManualAccent);
@@ -85,6 +121,10 @@ Singleton {
                 return;
             }
             args.push("--image", image, "--algo", Settings.themeAlgo);
+            // Absent means "the algorithm decides", which is the helper's own default
+            // and the path that has to stay untouched.
+            if (Settings.themePrimaryHue >= 0)
+                args.push("--primary-hue", String(Settings.themePrimaryHue));
         }
 
         gen.command = args;
@@ -98,7 +138,7 @@ Singleton {
         if (root.busy)
             return;
         root.busy = true;
-        gen.command = [root.helper, "render", "--palette", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(",")];
+        gen.command = [root.helper, "render", "--palette", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)];
         gen.running = true;
     }
 
@@ -187,6 +227,70 @@ Singleton {
         }
     }
 
+    // ---- accent candidates -----------------------------------------------
+    // Which colours in this wallpaper could be the accent, and what each would make of
+    // the palette. Same shape and same lifecycle as the algorithm previews above --
+    // held for the life of image+algo+mode, asked for only by the page that shows it --
+    // but keyed on the algorithm too, because the algorithm decides how the image is
+    // clustered and therefore which candidates exist at all.
+    property var candidates: []
+    property string candidateKey: ""
+    property bool candidateBusy: false
+    property bool candidateWanted: false
+
+    readonly property string wantedCandidateKey: Settings.wallpaper + "|" + Settings.themeAlgo + "|" + (Colors.dark ? "dark" : "light")
+
+    function requestCandidates() {
+        if (Settings.wallpaper === "" || root.candidateKey === root.wantedCandidateKey)
+            return;
+        if (root.candidateBusy) {
+            root.candidateWanted = true;
+            return;
+        }
+        root.candidateWanted = false;
+        root.candidateBusy = true;
+        candidateProc.wanted = root.wantedCandidateKey;
+        candidateProc.command = [root.helper, "candidates", "--image", Settings.wallpaper, "--algo", Settings.themeAlgo, "--mode", Colors.dark ? "dark" : "light"];
+        candidateProc.running = true;
+    }
+
+    Process {
+        id: candidateProc
+
+        // The key this run was started for. Compared on the way out, because a run for
+        // the previous wallpaper can land after the wallpaper has already changed.
+        property string wanted: ""
+
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const data = JSON.parse(String(text));
+                    root.candidates = data.candidates ?? [];
+                    root.candidateKey = candidateProc.wanted;
+                } catch (e) {
+                    root.candidates = [];
+                    root.candidateKey = "";
+                }
+            }
+        }
+
+        onExited: {
+            root.candidateBusy = false;
+            if (root.candidateWanted)
+                root.requestCandidates();
+        }
+    }
+
+    // Which candidate is live. -1 means the algorithm's own pick, which is also what
+    // the first candidate is -- so the picker can show that one as selected without
+    // the setting having to name a hue.
+    readonly property real activeHue: {
+        if (Settings.themePrimaryHue >= 0)
+            return Settings.themePrimaryHue;
+        const first = root.candidates.length ? root.candidates[0] : null;
+        return first ? first.hue : -1;
+    }
+
     // ---- the picker ------------------------------------------------------
     function setSource(source: string) {
         Settings.set("themeSource", source);
@@ -198,8 +302,25 @@ Singleton {
 
     function setAlgorithm(algo: string) {
         Settings.set("themeAlgo", algo);
-        if (Settings.themeSource === "wallpaper")
+        // The candidates belong to the algorithm that clustered them, so a hue chosen
+        // under the old one does not carry over. Cleared rather than re-matched: the
+        // new algorithm's own pick is a better default than the nearest cluster to a
+        // choice that was made about a different set of clusters.
+        if (Settings.themePrimaryHue !== -1)
+            Settings.set("themePrimaryHue", -1);
+        if (Settings.themeSource === "wallpaper") {
+            root.rememberChoice();
             root.regenerate();
+        }
+    }
+
+    // -1 to hand the choice back to the algorithm.
+    function setPrimaryHue(hue: real) {
+        Settings.set("themePrimaryHue", hue);
+        if (Settings.themeSource === "wallpaper") {
+            root.rememberChoice();
+            root.regenerate();
+        }
     }
 
     function setManualAccent(hex: string) {

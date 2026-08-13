@@ -57,6 +57,20 @@ Singleton {
     readonly property string themeManualAccent: root.data.themeManualAccent ?? "#89b4fa"
     readonly property var themeTargets: root.data.themeTargets ?? root.defaultThemeTargets
 
+    // Which of the wallpaper's colours is the accent. A hue in degrees, or -1 for "let
+    // the algorithm pick" -- which is the default and stays the default.
+    //
+    // A hue and not a hex: palette-gen renders every hue-tinted role at a role-fixed
+    // saturation and lightness, so the hue is the entire choice (see the note above
+    // `cluster_candidates` in bin/zephyr-theme).
+    readonly property real themePrimaryHue: root.data.themePrimaryHue ?? -1
+
+    // wallpaper path -> { algo, primaryHue }. A colour choice belongs to the image it
+    // was made against, not to the desktop: the point of picking the blue out of one
+    // wallpaper is lost the moment the next one loads and keeps the setting. Written
+    // whenever a choice is made, read back whenever that image comes round again.
+    readonly property var themeWallpaperChoices: root.data.themeWallpaperChoices ?? ({})
+
     // Wallpaper (SPEC §4.10)
     readonly property string wallpaper: root.data.wallpaper ?? ""
     readonly property var wallpapersPerOutput: root.data.wallpapersPerOutput ?? ({})
@@ -124,6 +138,16 @@ Singleton {
     readonly property bool tapToClick: root.data.tapToClick ?? true
     readonly property string scrollMethod: root.data.scrollMethod ?? "two-finger"
     readonly property string clickMethod: root.data.clickMethod ?? "clickfinger"
+    // niri `dwt` -- libinput ignores the pad for a moment after each keystroke.
+    // Defaults on: a palm brushing the pad mid-sentence moves the caret, and that
+    // is never what was meant. Off is for people who type and point at once.
+    readonly property bool touchpadDisableWhileTyping: root.data.touchpadDisableWhileTyping ?? true
+    // Scroll distance multipliers, separate from pointer accel: libinput's
+    // accel-speed does not touch scroll deltas at all, so a trackpad can be
+    // comfortable to point with and still throw a page four screens at a flick.
+    // 1.0 is the hardware's own rate.
+    readonly property real touchpadScrollFactor: root.data.touchpadScrollFactor ?? 1
+    readonly property real mouseScrollFactor: root.data.mouseScrollFactor ?? 1
 
     // Layout (SPEC §4.17 -> niri `layout`).
     //
@@ -157,6 +181,16 @@ Singleton {
     readonly property bool launcherFileRecentFirst: root.data.launcherFileRecentFirst ?? true
     readonly property string launcherFileExcludedExtensions: root.data.launcherFileExcludedExtensions ?? ""
     readonly property var fileUsage: root.data.fileUsage ?? ({}) // absolute path -> { count, last }
+
+    // The file manager, named once. Two things read it: the launcher, when the result
+    // you picked is a folder, and the generated niri binds block, which spawns it.
+    //
+    // A setting rather than a call to `xdg-open` everywhere, because a folder is the one
+    // case where the desktop-wide default is not necessarily what the shell should use --
+    // and because a keybind has to name a command, so the value has to exist somewhere
+    // either way. `xdg-mime default thunar.desktop inode/directory` is still set
+    // alongside it so everything *outside* the shell agrees.
+    readonly property string fileManager: root.data.fileManager ?? "thunar"
 
     readonly property var defaultLauncherFileFolders: ({
             desktop: true,
