@@ -28,8 +28,24 @@ import qs.Modules.Wallpaper
 // instance that re-anchors, because there is one Hub, not one per monitor: opening it on
 // the other screen should move it, not give you a second one with its own accordion state.
 ShellRoot {
-    // Hot reload. On by default; stated here so it is obvious where to turn it off.
-    Component.onCompleted: Quickshell.watchFiles = true
+    Component.onCompleted: {
+        // Hot reload. On by default; stated here so it is obvious where to turn it off.
+        Quickshell.watchFiles = true;
+
+        // The login screen reads a copy of the palette and the settings, because it runs
+        // as a user that cannot open this home directory (see bin/zephyr-greeter). This
+        // is what keeps that copy current. Touched from here because a singleton nothing
+        // reads is a singleton that is never built.
+        GreeterSync.arm();
+
+        // Same reason, and it had been missing: Theming is only referenced from the
+        // Theme settings page and from a wallpaper change, so on a session where neither
+        // happened the singleton did not exist -- and neither did its two standing
+        // watches. Light/dark flips and dark-tint changes both re-render every
+        // application's theme through `rerender`, and both were silently doing nothing
+        // until something else happened to build it first.
+        Theming.arm();
+    }
 
     // ---- per-output ------------------------------------------------------
     Variants {

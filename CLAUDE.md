@@ -672,3 +672,353 @@ explicitly: Flickable's default property reparents what it is given onto `conten
 so `parent` inside it is the moving content, not the viewport that owns `contentY`. It
 handles only the continuous `pixelDelta` path and hands a discrete mouse wheel back
 unaccepted, so notch feel stays as Qt tuned it.
+
+## The dark tint leaves the shell, and three targets that were never arriving
+
+"Not all of my apps follow the theme, and they especially don't match when the dark tint
+is changed" was four independent faults, only one of which was the tint. Worth reading
+all four before touching `bin/zephyr-theme`, because three of them were **silent** — the
+target reported itself applied on every theme change and the file it wrote was inert.
+
+**1. `render()` leaves an unknown role as its literal placeholder, and two roles are
+always unknown.** `palette-gen` emits no `surface_container_low` and no `surface_variant`,
+and every installed template asks for both. In a config file that tolerates junk that is
+merely invisible; in VS Code's theme JSON it was not — ten chrome keys (sidebar, panel,
+active tab, inputs, dropdowns, quick input, notifications, sticky scroll) were the *string*
+`"{{colors.surface_container_low.dark.hex}}"`, which VS Code drops in favour of its own
+defaults. qt5ct/qt6ct had the same holes. `derive_missing_roles()` now fills them before
+rendering: `surface_variant` = `surface_container_high` (**matching the alias
+`Services/Colors.qml` already applies** — a role that means one thing in the shell and
+another in GTK is worse than a missing one), `surface_container_low` halfway between
+`surface` and `surface_container`. Leaving the placeholder visible is still right for a
+role nobody has derived; do not change that behaviour, add the derivation.
+
+**2. The `nvim` target wrote a file nvim cannot load.** DMS's `neovim-colors.lua` is not a
+colourscheme — it is a shim that `require`s the `AvengeMedia/base46` plugin and reads
+DMS's own `settings.json` to pick a base theme to harmonise. Neither is on this machine,
+and it landed in `lua/` rather than `colors/`, so it had no name to `:colorscheme` and
+nothing ever sourced it. Replaced by first-party `Assets/templates/nvim-zephyr.lua` →
+`~/.config/nvim/colors/zephyr.lua`, with `lua/plugins/colorscheme.lua` pointing LazyVim at
+it (the old hand-written `slate-alpenglow` is still in `colors/`). Its chrome comes from
+the Material roles and its syntax from the dank16 ANSI set, so a buffer and the terminal
+beside it agree about what a string is. It re-arms its own `fs_event` on every reload:
+libuv drops the watch when a file is *replaced* rather than edited, which is exactly what
+rendering a template does.
+
+`find_template()` resolves `Assets/templates` **before** `/usr/share/quickshell/dms/…`, so
+any DMS template that is wrong for this machine can be replaced by name without editing a
+system-owned directory. That is how the nvim swap is done.
+
+**3. VS Code cannot see an extension directory it did not install.** This is the one that
+looks fixed when it is not, so check the registry rather than the disk. `workbench.colorTheme`
+was `"Slate Alpenglow"` — but setting it to `"Zephyr"` did nothing and VS Code silently wrote
+it back on the next launch, because no extension contributed a theme by that name.
+
+Since ~1.75, `~/.vscode/extensions/extensions.json` **is** the extension list. VS Code does
+not scan the directory for folders; the installer rebuilds that file and nothing else does.
+The old `dank-theme/` directory was in neither the registry nor the naming convention
+(`publisher.name-version`), so it did not exist as far as the theme picker was concerned.
+`ari.slate-alpenglow-1.0.0` beside it works because it was installed properly — its entry
+reads `"source": "vsix"`, and that is the shape to reproduce.
+
+`ensure_vscode_extension()` therefore builds a `.vsix` in a temp dir and runs
+`code --install-extension --force`. A `.vsix` is just a zip — `extension/` holding what gets
+installed, plus `extension.vsixmanifest` and `[Content_Types].xml` at the root — so this needs
+no vsce and no npm. It is gated on `vscode_registered()` and so runs **once**: afterwards the
+theme JSON and `package.json` inside the installed directory are rewritten in place, which VS
+Code picks up on its own. Re-running the installer per wallpaper change would be a subprocess
+and a "reload to apply" prompt for nothing.
+
+Two things that follow from this and will waste time otherwise:
+
+- **The identity is fixed** (`VSCODE_PUBLISHER`/`_NAME`/`_VERSION` at the top of the file).
+  Bumping the version on a render would strand the previous install and leave the user's
+  `workbench.colorTheme` naming a theme nobody contributes.
+- **`.obsolete` in the extensions directory is a tombstone list.** An id in there is deleted
+  on next launch, so a stale entry makes a correctly-installed extension vanish once and look
+  like the install failed. `--force` clears it; check that file before re-diagnosing.
+
+The extension's `package.json` is also rendered and rewritten every time (`sidecar_render`)
+rather than written once, because `uiTheme` has to follow the mode — it is the base VS Code
+falls back to for every token the colour theme does not name.
+
+**VS Code caches the parsed theme and a re-render does not reach a running window.** Verified,
+because it wastes a lot of time otherwise: re-rendering the theme JSON, re-selecting the theme
+in `settings.json`, and re-selecting it via a different theme and back all leave the editor on
+the colours it started with — measured `#2E2E31` on screen against `#2b2b38` in the file. Only
+a window reload re-reads it. So when checking a change here, **read the generated file, don't
+screenshot VS Code**, and expect the user to need `Developer: Reload Window` once. The other
+four targets have no such cache: nvim re-applies through its own `fs_event`, GTK re-reads on
+the `settings.ini` mtime touch, kitty and Qt pick up on next launch.
+
+**4. `Style.darkTint` stopped at the shell.** That is the whole of "they especially don't
+match when the tint is changed": the shell darkened and every application stayed exactly
+where it was. `Config/Style.qml` now exposes `groundTint` and `groundLift`;
+`Services/Theming.qml` passes them to `render`/`apply` as `--dark-tint` / `--dark-lift`.
+
+- They go to `render`/`apply` and **never** to `palette`. `Services/Colors.qml` watches the
+  file on disk and the shell applies its own tint on top of it — tinting what it reads
+  would darken the shell twice. `apply` writes the untinted palette and renders the tinted
+  one; keep those two apart.
+- `groundLift` is the half that keeps it honest and is **not optional**. A tint of 0.62
+  puts the shell's *ground* near black, but its surfaces are translucent, so what is on
+  screen is well above that. An application window is opaque and would land on the ground
+  itself — far darker than the shell it is meant to match. The lift is per style because
+  how far a style's cards sit above their ground is a property of that style: 0.00
+  Architectural (0.94 card, effectively opaque), 0.07 Vitreous (0.46 card), `0.10 * sepK +
+  0.04` Atmospheric (its card step off `base`, plus what a 0.58 alpha lets back through).
+- **The lift must not be a step toward white, and this is the mistake to not repeat.**
+  `shade(c, +lift)` adds the *same* amount to all three channels, which flattens the ratio
+  between them — and on a near-neutral surface that ratio is the only thing carrying the
+  palette's hue. Measured: `background` is `35,35,46` (11 levels of blue); lifting it that
+  way gave `46,46,49`, three levels, and VS Code came out flat grey next to a shell that
+  had kept its cast. The right level with the wrong hue reads as a different theme, which
+  is exactly what got reported. `_relight()` is the fix: compute the target *brightness*
+  with the step maths below, then scale the original colour's channels to hit it. Hue and
+  saturation survive untouched; at tint 0 it is still the identity. Now `43,43,56`.
+- **Tint the ladder as steps, not role by role.** `shade(c, -tint)` multiplies every
+  channel by `(1 - tint)`, which preserves the ladder's *ratios* and destroys its absolute
+  spread: at tint 0.9 a 16-level gap between `background` and `surface_container_high`
+  becomes 2, and every application goes flat — the same failure, from the same cause, that
+  "Atmospheric surface separation" above records for the shell. So `apply_dark_tint()`
+  measures each role as the `shade` step that reaches it from `surface_container`, darkens
+  the base, and re-applies the steps. A perceptual step survives the tint; an absolute
+  delta does not. At tint 0 it is the identity, which is the property to preserve if this
+  is ever rewritten.
+- The hue-carrying `*_container` roles take the tint straight, per channel — rebuilding
+  them off the neutral base would flatten the accent out of them.
+- Measured, dark, default tweaks, tint 0.62: `window_bg_color` / `editor.background` /
+  kitty `background` / nvim `Normal` all land on `#2e2e31`; at 0.85 all four move together
+  to `#272728`. That is the check to repeat — one grep across the four files, not a
+  screenshot.
+
+**A Quickshell singleton nobody reads is never built**, and `Theming` was one. It is
+referenced only from `Modules/Settings/ThemePage.qml` and from inside a function in
+`Services/Wallpaper.qml`, so on a session where neither happened the object did not exist
+— and neither did its two standing watches. `onDarkChanged: rerender()` had been dead the
+same way for as long as it has existed. `shell.qml` now calls `Theming.arm()` (an empty
+function, exactly like `GreeterSync.arm()` beside it). If you add a singleton whose whole
+job is to react to a change rather than to answer a question, arm it there too.
+
+`Services/Theming.qml`'s `rerender()` also no longer drops a request that arrives while one
+is running: the thing asking is usually a slider, and the last position is the one that has
+to reach disk. Retried from `onExited` via `renderWanted`, the same shape `requestPreview`
+already used.
+
+## GTK dialogs: two vocabularies, and Adwaita's gradients
+
+`Assets/templates/gtk-apps.css` is appended to DMS's `gtk-colors.css` by `bin/zephyr-theme`
+and renders to **both** `~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css`. Two
+things about it are non-obvious and were the whole of "GTK dialogs aren't themed":
+
+- **The base template defines only the libadwaita colour names** (`window_bg_color`,
+  `view_bg_color`, `headerbar_bg_color`, …). GTK4/libadwaita apps read those, and so does
+  the `adw-gtk3` theme — which is **not installed on this machine**, despite gsettings
+  naming `adw-gtk3-dark` and `~/.config/gtk-3.0/settings.ini` naming `Arc-Dark`.
+  `/usr/share/themes` holds only `Default` and `Emacs`, so GTK3 falls back to stock
+  Adwaita, which reads *none* of those names — it has its own set (`theme_bg_color`,
+  `theme_base_color`, `borders`, `insensitive_*`). `gtk-apps.css` now defines that second
+  set too. Keep both: one theme reads each, and dropping either silently un-themes half
+  the GTK3 apps on the system. A user stylesheet outranks the theme's provider, so
+  redefining them also fixes every `shade()`-derived state Adwaita computes — backdrop
+  and insensitive included — which no list of selectors would reach.
+- **Stock Adwaita paints headerbars, buttons, entries and progress bars with a
+  `background-image` linear-gradient**, which composites *over* `background-color`.
+  Setting only the colour changes nothing visible. Every rule in `gtk-apps.css` that sets
+  a background colour therefore also sets `background-image: none`. That was the cream
+  titlebar and the washed-out dialog buttons. It is safe on `check`/`radio`: Adwaita draws
+  the tick through `-gtk-icon-source`, not the background.
+
+Four more traps in that file, each of which produced a visible complaint:
+
+- **`outline` is a hue-tinted role and is the wrong colour for a hairline.** On the
+  current palette it is `#78847d`, a green-grey, against blue-grey `#2d2e3b` surfaces —
+  a border drawn in it reads as a coloured line rather than an edge, and a treeview
+  header row (one box per column) makes that obvious. Borders, separators and the
+  scrollbar slider come off the elevation ladder (`surface_container_high`, or a dimmed
+  `on_surface`) instead. Same principle as "Colour in the bar" above: an edge has to
+  earn its hue.
+- **Never write a bare `headerbar label`.** A label inside a headerbar *button* is also
+  a headerbar label, and a direct match on the label node beats the colour it would
+  otherwise inherit from the button — that rule is what put a white label on the accent
+  Select button. Match the title by class (`.title` / `.subtitle`), and name
+  `button.suggested-action label` explicitly, because Adwaita hard-codes `color: white`
+  on it.
+- **The places sidebar needs its leaf nodes named.** `.sidebar` paints the list
+  background, but neither the `label` nor the `image` in a row inherits its `color` —
+  both fall back to GTK's default **pure `#000000`** on a `#2d2e3b` ground, about 1.9:1.
+  Name `placessidebar label` *and* `placessidebar image` (symbolic icons have the same
+  problem for a second reason: they recolour to the `color` of the image node itself,
+  never an ancestor's, so they also want `-gtk-icon-style: symbolic`).
+  **Measure this, do not eyeball it** — at a 300% upscale the antialiased edges of black
+  glyphs read as mid-grey and the labels merely look dim, which sent one pass chasing the
+  icons alone. Crop the glyph box and read the histogram:
+  `magick shot.png -crop WxH+X+Y txt: | grep -oE '#[0-9A-F]{6}' | sort | uniq -c | sort -rn`
+  — the fallback is unambiguous as `#000000`. Sweeping the whole dialog for near-black
+  pixels finds any other unstyled label in one shot (wallpaper thumbnails are the only
+  legitimate source of black in that chooser).
+- **`dialog button { border-radius }` reaches treeview column headers**, which Adwaita
+  draws as plain buttons — a column header row becomes a strip of pills. `treeview
+  header button` has to set `border-radius: 0` back.
+
+`palette-gen` emits `on_surface_variant` **equal to** `on_surface`, so it dims nothing.
+Use `outline` for disabled text.
+
+Re-render after editing the template — the shell only re-renders on a theme change:
+
+```bash
+./bin/zephyr-theme render --palette ~/.cache/quickshell/by-shell/<id>/palette.json \
+  --mode dark --targets gtk --radius 12
+```
+
+`--radius` must match `Settings.cornerRadius` (default 12); `Services/Theming.qml:141` is
+the caller to copy. Rendering touches `settings.ini`'s mtime, which is what makes an
+already-open Thunar or file chooser re-read the stylesheet.
+
+To see a GTK3 chooser without going through an app, a six-line PyGObject
+`Gtk.FileChooserDialog` is enough — `zenity` and `gtk3-widget-factory` are not installed.
+
+## The file-picker dialog is not the file manager
+
+`~/.config/xdg-desktop-portal/niri-portals.conf` sets
+`org.freedesktop.impl.portal.FileChooser=gtk`, so file dialogs come from
+xdg-desktop-portal-**gtk** rather than -**gnome** (whose GTK4 chooser is the one that
+looks like Nautilus). That file **replaces** `/usr/share/xdg-desktop-portal/niri-portals.conf`
+wholesale — xdg-desktop-portal takes the first match and does not merge — so all of the
+packaged lines are reproduced in it. Restart with
+`systemctl --user restart xdg-desktop-portal.service`.
+
+**Restarting the frontend does not restart the backends**, and that will cost an hour on
+its own. `xdg-desktop-portal-gtk.service` and `-gnome.service` are separate units with
+their own lifetimes — they get D-Bus-activated once and then live for days. The dialog is
+drawn by the *backend*, which loads `~/.config/gtk-3.0/gtk.css` when it starts, so a
+theme re-render does not reach an already-running one and the chooser keeps coming up in
+whatever palette was current when it launched (stock light Adwaita, if it started before
+the shell ever rendered). Restart all three after touching either the portal config or
+the GTK templates:
+
+```bash
+systemctl --user restart xdg-desktop-portal-gtk.service \
+    xdg-desktop-portal-gnome.service xdg-desktop-portal.service
+```
+
+To test the real chooser rather than a local GTK dialog — they are different processes
+and only one of them is the thing being complained about:
+
+```bash
+gdbus call --session --dest org.freedesktop.portal.Desktop \
+  --object-path /org/freedesktop/portal/desktop \
+  --method org.freedesktop.portal.FileChooser.OpenFile "" "Open File" "{}"
+```
+
+That leaves the dialog on screen after `gdbus` exits; close it with
+`niri msg action close-window --id <id>` (find it in `niri msg -j windows`, app_id
+`xdg-desktop-portal-gtk`).
+
+Unrelated to `inode/directory` in `~/.config/mimeapps.list`, which is `thunar.desktop` and
+is correct. Thunar ships no portal backend and can never serve a file dialog. Nautilus is
+installed only because `xdg-desktop-portal-gnome` depends on it; removing it takes that
+backend with it.
+
+## The greeter is this shell, loaded from a second root
+
+The login screen was `dms-greeter` — the last DankMaterialShell process on the machine,
+and the one surface that ignored Zephyr's palette, style and radius completely. It is now
+`greeter.qml`, a **second entry point in this repo** beside `shell.qml`, drawing
+`Modules/Greeter/GreeterWindow.qml` over `Services/Greeter.qml`. It imports the same
+`qs.Config`, the same `qs.Widgets` and the same style engine, so the login screen is
+Architectural / Vitreous / Atmospheric exactly as the desktop is, from the same tokens and
+the same tweak sliders. That is the point of doing it this way rather than writing a
+greeter: a lookalike drifts, a second root cannot.
+
+`bin/zephyr-greeter` (`state` / `sync` / `install` / `status` / `restore`) is the install
+side — `state` is the unprivileged snapshot refresh the running shell calls, the rest need
+root — and it exists because three things have to be true before the above works:
+
+- **Reach.** greetd runs the greeter as the unprivileged `greeter` user, which cannot read
+  a home directory at mode 700. So the tree is copied to `/var/cache/zephyr-greeter/shell`.
+- **State.** `Services/Colors.qml` reads `Quickshell.cachePath("palette.json")` and
+  `Services/Settings.qml` reads `Quickshell.statePath("settings.json")`. Those resolve to
+  `$XDG_*_HOME/quickshell/by-shell/<hash>/`, and **the hash is the md5 of the loaded QML
+  file's absolute path** — verified, not guessed:
+  `md5("/home/akaswan/.config/quickshell/zephyr/shell.qml")` is `d3777c71…`, the directory
+  the live settings sit in. So `sync` computes the hash for the greeter's own copy and
+  drops a snapshot exactly where it will be looked for. `/usr/local/bin/zephyr-greeter-session`
+  points `HOME` and the four XDG variables at the greeter dir, which is what makes that
+  resolve.
+- **A compositor.** A QML greeter is a Wayland client. greetd's session command is the
+  wrapper, which execs `niri -c /var/cache/zephyr-greeter/session.kdl`, whose only job is
+  `spawn-at-startup "qs" "-p" ".../greeter.qml"`. Same arrangement dms-greeter used, minus
+  the Go binary.
+
+Things that will cost an hour:
+
+- **The greeter holds a snapshot, not a live read — and the shell keeps it current.**
+  `Services/GreeterSync.qml` fingerprints the palette roles plus the whole of
+  `Settings.data`, and runs `bin/zephyr-greeter state` 2.5s after either changes. So a
+  wallpaper, accent, style variant, tweak slider or radius change reaches the login
+  screen on its own. That works without a password because `install` hands the **four
+  snapshot directories** (`.cache/…/<hash>`, `.local/state/…/<hash>`, `wallpapers`,
+  `.config/niri`) to the desktop user with group `greeter` and mode 0775 — both accounts
+  write there, the greeter's own `last-session.json` included, and `replace()` unlinks
+  before writing so neither is blocked by a file the other owns. The **code** under
+  `shell/` stays root-installed; only `sudo ./bin/zephyr-greeter sync` updates that, and
+  it is only needed when this repo changes.
+  The debounce is long on purpose: dragging a style slider rewrites Settings on every
+  frame, and the point is to run once when the hand comes off.
+  Wallpapers are *copied* into the greeter dir and the snapshot's
+  `wallpaper`/`wallpapersPerOutput` are rewritten to point at the copies — the originals
+  live in a home directory the greeter cannot open, and without them both frosted styles
+  have nothing to sample and the panel comes out a flat slab. Images nobody points at any
+  more are deleted on each snapshot; they are 2880x1800 photographs and they accumulate.
+- **The colour scheme and the cursor cannot be asked for from inside the greeter**, and
+  both came out wrong on the first real login. `gsettings` needs a session bus, and the
+  `greeter` account has none, so `org.gnome.desktop.interface color-scheme` reads back as
+  `default` — which `Colors.qml` was testing with `includes("prefer-dark")`, so a dark
+  desktop got a **light** login screen. The key has three values and `default` means "no
+  preference", not "light": `Colors._applyScheme()` now moves on `prefer-dark` and
+  `prefer-light` only, and seeds `dark` from `Settings.colorSchemeDark`, which the
+  snapshot writes from the desktop's real answer. Same shape for the pointer:
+  `adopt_cursor()` writes a `cursor.kdl` that `session.kdl` includes, **and copies the
+  theme** — `Windows-10-Ari` lives in `~/.local/share/icons`, which the greeter cannot
+  read, and niri silently falls back to Adwaita for a theme name it cannot resolve. The
+  copy is skipped when the directory's mtime says it is current; it is 20MB and this runs
+  on every wallpaper change.
+- **`greeter.qml` does not hot-reload.** `Quickshell.watchFiles` is set in `shell.qml` and
+  deliberately not here. Editing a file changes nothing until the process restarts.
+- **KDL wants children on their own lines.** `keyboard { xkb {} }` written inline is a
+  parse error (`found } expected ;`), which is why `sync` runs `niri validate -c` on the
+  generated `session.kdl` and refuses to continue if it fails. That file is the only thing
+  between the machine and a login prompt.
+- **greetd waits on the greeter *process*, which is niri — not quickshell.** So
+  `Services/Greeter.qml` calls `Greetd.launch(cmd, env, false)` (quit flag off, which would
+  only exit quickshell) and `greeter.qml` handles `onLaunched` by running
+  `niri msg action quit -s`. Without that, a correct password logs in and then nothing
+  happens, forever.
+- greetd relays PAM's prompts verbatim, and its `Password:` is suppressed at the read site
+  — the field already says so. Anything else PAM says (expiry, lockout) is shown.
+
+Previewing it without touching the real login screen — nested niri, as your own user:
+
+```bash
+H=$(printf %s "$PWD/greeter.qml" | md5sum | cut -d' ' -f1)
+L=d3777c715d37fcbdbc50f77a6c55c922            # the live shell's hash
+mkdir -p ~/.cache/quickshell/by-shell/$H ~/.local/state/quickshell/by-shell/$H
+cp ~/.cache/quickshell/by-shell/$L/palette.json ~/.cache/quickshell/by-shell/$H/
+cp ~/.local/state/quickshell/by-shell/$L/settings.json ~/.local/state/quickshell/by-shell/$H/
+niri -c /path/to/a/copy/of/session.kdl        # opens as a window; screenshot it by --id
+```
+
+Without that staging step the preview comes up on default tokens and no wallpaper, which
+looks like a bug in the greeter and is not one. `Greetd.available` is false there (no
+`GREETD_SOCK`), so the message line reads "greetd is not running" — also expected.
+
+If the greeter ever fails to come up: **Ctrl+Alt+F2** for a text login (logind's default
+`NAutoVTs=6` provides it even though `getty@tty2` reads as disabled), then
+`sudo ./bin/zephyr-greeter restore`, which copies back
+`/etc/greetd/config.toml.pre-zephyr`. `install` writes that backup before it touches
+anything.
+
+The power buttons run `systemctl suspend|reboot|poweroff` as the `greeter` user. logind
+should allow it from an active seat session; it has not been verified from the real
+greeter, and the failure mode is a button that does nothing.

@@ -72,7 +72,10 @@ ColumnLayout {
         if (!root.points.length)
             return;
         const data = root.points.map(p => `${Math.round(p.temp)}c:${Math.round(p.pct)}%`).join(",");
-        G14.setFanCurve(root.profileKey(root.profile), root.fan, data);
+        // The working copy goes along with the write so G14 can claim it: without that,
+        // the refresh poll lands before asusd has stored the curve and `onCurveChanged`
+        // reloads the old shape under the handles.
+        G14.setFanCurve(root.profileKey(root.profile), root.fan, data, root.points);
         root.dirty = false;
     }
 

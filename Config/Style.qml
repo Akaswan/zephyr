@@ -129,10 +129,30 @@ Singleton {
     readonly property QtObject t: [root.architectural, root.vitreous, root.atmospheric][root.effective]
 
     // The token set for the *selected* variant, degrade ignored. Only the Style page
-    // reads this, and it has to: the tweak sliders edit the style you picked, not the
-    // one Laptop Mode swapped you down to, or unplugging the charger would silently
-    // repoint every control on the page at a different style's values.
+    // and the two ground values below read this, and they have to: the tweak sliders
+    // edit the style you picked, not the one Laptop Mode swapped you down to, or
+    // unplugging the charger would silently repoint every control on the page at a
+    // different style's values.
     readonly property QtObject selected: [root.architectural, root.vitreous, root.atmospheric][root.variant]
+
+    // ---- the dark tint, on its way out of the shell ----------------------
+    // `darkTint` used to stop here, and that is what made the desktop come apart when
+    // it moved: the shell darkened and every application stayed exactly where it was.
+    // Services/Theming.qml hands these two to bin/zephyr-theme, which applies the same
+    // transform to the palette the templates see (never to the palette on disk -- the
+    // shell reads that one and would tint it twice).
+    //
+    // `groundLift` is the half that keeps this honest. A tint of 0.62 puts the shell's
+    // *ground* near black, but its surfaces are translucent, so what is actually on
+    // screen is well above that; an application window is opaque and would land on the
+    // ground itself, ending up far darker than the shell it is supposed to match. The
+    // lift is per style, because how far a style's cards sit above their ground is a
+    // property of that style and of nothing else.
+    //
+    // Read off `selected`, not `effective`: a battery-triggered degrade is instant and
+    // reversible, and re-rendering every application's theme on a power event is not.
+    readonly property real groundTint: root.darkTint(root.variantKeys[root.variant])
+    readonly property real groundLift: root.selected.groundLift ?? 0
 
     // Where a solid-accent `on` state puts its label. §2.6: `on` tints, it
     // doesn't slab, and solid accent is spent in four places only -- so only
@@ -169,6 +189,10 @@ Singleton {
         readonly property real darkK: root.darkTint("architectural")
         readonly property color panelGround: root.ground(Colors.surfaceVariant, darkK)
         readonly property color cardGround: root.ground(Colors.surface, darkK)
+
+        // See root.groundLift. Architectural's surfaces are all but opaque (0.96 panel,
+        // 0.94 card), so what an application matches is the ground colour itself.
+        readonly property real groundLift: 0.00
 
         // Fill, per role. `*Bottom` is only read when `graded` is true, but
         // every style declares it -- DESIGN.md §10: a property one style needs
@@ -253,6 +277,10 @@ Singleton {
         readonly property color panelGround: root.ground(Colors.surfaceContainer, darkK)
         readonly property color cardGround: root.ground(Colors.surfaceVariant, darkK)
         readonly property color controlGround: root.ground(Colors.surfaceContainerHigh, darkK)
+
+        // See root.groundLift. A 0.46 card shows more wallpaper than it hides, so the
+        // colour this style reads as sits well above the ground the tint produced.
+        readonly property real groundLift: 0.07
 
         // Read by Widgets/Frost.qml. blur is the MultiEffect's blurMax in px; dim is
         // fed to its brightness as a negative, since frost darkens and a "dim" that
@@ -375,6 +403,11 @@ Singleton {
         // matters: the fix for "I cannot read the bar" is a darker fill, never a denser
         // one, and the two get confused every time.
         readonly property color base: root.ground(Colors.surfaceContainer, darkK)
+
+        // See root.groundLift: the card's own step off `base` (below), plus roughly what
+        // a 0.58 alpha lets back through. Tracks `sepK`, because a user who spreads this
+        // style's ladder moves its cards up with it and the applications have to follow.
+        readonly property real groundLift: 0.10 * sepK + 0.04
 
         readonly property color panelTop: root.ad(root.shade(base, -0.05 * sepK), 0.76, dens)
         readonly property color panelBottom: root.ad(root.shade(base, -0.12 * sepK), 0.76 - 0.14 * gradeK, dens)

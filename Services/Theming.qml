@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Config
 
 // The theme engine's control surface: decide *which* palette should be live, then
 // hand the work to bin/zephyr-theme. SPEC §4.13.
@@ -107,7 +108,7 @@ Singleton {
             return;
         root.busy = true;
 
-        const args = [root.helper, "apply", "--out", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)];
+        const args = [root.helper, "apply", "--out", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)].concat(root.groundArgs);
 
         if (Settings.themeSource === "manual") {
             args.push("--accent", Settings.themeManualAccent);
@@ -135,11 +136,43 @@ Singleton {
     // the palette itself. This is what a pinned theme does on a wallpaper change,
     // and what any source does on a light/dark flip.
     function rerender() {
-        if (root.busy)
+        if (root.busy) {
+            // A render that was asked for while one was running is not a render that
+            // can be dropped: the thing that asked is usually a slider, and the last
+            // position is the one that has to reach disk. Retried on the way out.
+            root.renderWanted = true;
             return;
+        }
+        root.renderWanted = false;
         root.busy = true;
-        gen.command = [root.helper, "render", "--palette", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)];
+        gen.command = [root.helper, "render", "--palette", root.paletteFile, "--mode", Colors.dark ? "dark" : "light", "--targets", root.enabledTargets.join(","), "--radius", String(Settings.cornerRadius)].concat(root.groundArgs);
         gen.running = true;
+    }
+
+    property bool renderWanted: false
+
+    // Called once from shell.qml. Does nothing except exist: a Quickshell singleton is
+    // built on first use, and everything below that watches for a change rather than
+    // being asked for a value needs the object to have been built before the change
+    // happens. That is `onDarkChanged` and `onGroundArgsChanged`.
+    function arm() {}
+
+    // ---- the shell's dark tint, applied to everything else ---------------
+    // Config/Style.qml owns both numbers and the reasoning behind them; this only
+    // carries them across. They go to `render`/`apply` and never to `palette`, so the
+    // file on disk -- which Services/Colors.qml watches and the shell then tints itself
+    // -- stays the untinted palette it has always been.
+    readonly property var groundArgs: ["--dark-tint", String(Style.groundTint), "--dark-lift", String(Style.groundLift)]
+
+    // Moving the tint slider is a desktop-wide event, not a shell-only one. Debounced
+    // because it is a slider: a drag emits a change per frame and each one is a Python
+    // process that rewrites a dozen config files.
+    onGroundArgsChanged: groundDebounce.restart()
+
+    Timer {
+        id: groundDebounce
+        interval: 400
+        onTriggered: root.rerender()
     }
 
     Process {
@@ -159,6 +192,8 @@ Singleton {
             // Settings does -- one generated KDL file, not two.
             if (exitCode === 0)
                 NiriWrite.write();
+            if (root.renderWanted)
+                root.rerender();
         }
     }
 

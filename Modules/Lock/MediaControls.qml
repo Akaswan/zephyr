@@ -19,9 +19,14 @@ Item {
     Layout.fillWidth: true
     implicitHeight: 52
 
+    // A Card, not a Well: this is one section inside the lock panel, which is what a Card is
+    // for, and the transport buttons sitting on it are Controls that have to come toward you.
+    // As a Well it was also the only surface on the old lock screen with a role at all, floating
+    // on the scrim with no panel under it -- in Atmospheric that put a recessed plane directly on
+    // the wallpaper, which is the "reads as a hole" failure CLAUDE.md warns about.
     Surface {
         anchors.fill: parent
-        role: Surface.Role.Well
+        role: Surface.Role.Card
     }
 
     RowLayout {

@@ -74,6 +74,14 @@ Item {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.textLabel
 
+            // Qt draws the echo character straight out of the font with no tracking of
+            // its own, and JetBrains Mono's bullet fills nearly its whole advance -- so a
+            // typed password came out as one solid bar rather than as a countable row of
+            // dots. Only in password mode: ordinary text is spaced the way the font
+            // intends, and a field that tracked out its own contents would not look like
+            // the labels beside it.
+            font.letterSpacing: root.password ? 3 : 0
+
             selectByMouse: true
             clip: true
 

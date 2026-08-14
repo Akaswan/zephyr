@@ -23,6 +23,58 @@
  * dialog's corners match every window on screen rather than being a second opinion.
  */
 
+/* -------------------------------------------------------------------------
+ * Stock GTK3's own colour names.
+ *
+ * The base template defines the *libadwaita* names -- window_bg_color, view_bg_color,
+ * headerbar_bg_color and the rest. Those are the names GTK4/libadwaita apps read, and
+ * the names adw-gtk3 reads. Stock GTK3's Adwaita reads none of them: it has its own
+ * vocabulary (theme_bg_color, theme_base_color, borders, ...) and derives most of what
+ * it draws from those with shade()/alpha(). So on a machine with no adw-gtk3 installed
+ * -- which is the default, and is what a GTK3 file chooser falls back to -- the entire
+ * libadwaita block above is inert and the dialog comes up in stock light Adwaita with
+ * only the explicit selectors below recoloured.
+ *
+ * Redefining the names here fixes that at the root: a user stylesheet outranks the
+ * theme's provider, so every shade() Adwaita computes is computed from the wallpaper
+ * palette instead. That reaches the backdrop and insensitive states, which no
+ * reasonable list of selectors would.
+ *
+ * These are additional to the libadwaita names, not a replacement for them. Both
+ * vocabularies have to be present: one theme reads each.
+ */
+@define-color theme_bg_color {{colors.surface.default.hex}};
+@define-color theme_fg_color {{colors.on_surface.default.hex}};
+@define-color theme_base_color {{colors.surface.default.hex}};
+@define-color theme_text_color {{colors.on_surface.default.hex}};
+@define-color theme_selected_bg_color {{colors.primary_container.default.hex}};
+@define-color theme_selected_fg_color {{colors.on_primary_container.default.hex}};
+@define-color text_view_bg {{colors.surface.default.hex}};
+@define-color content_view_bg {{colors.surface.default.hex}};
+
+@define-color insensitive_bg_color {{colors.surface_container.default.hex}};
+/* `outline`, not `on_surface_variant`: palette-gen emits on_surface_variant equal to
+ * on_surface, so using it for a disabled label would dim nothing at all. */
+@define-color insensitive_fg_color {{colors.outline.default.hex}};
+@define-color insensitive_base_color {{colors.surface.default.hex}};
+
+/* Hairlines come from the elevation ladder, NOT from `outline`.
+ *
+ * `outline` is a hue-tinted role -- on the current palette it is #78847d, a green-grey,
+ * against blue-grey #2d2e3b surfaces -- so a border drawn in it reads as a differently
+ * coloured line rather than an edge, and a dialog full of them (one per treeview column
+ * header) looks off before you can say why. `surface_container_high` is the next rung up
+ * the same ladder the surfaces come from, so it separates without introducing a hue.
+ * Colour on an edge has to be earned, exactly as in the bar. */
+@define-color borders {{colors.surface_container_high.default.hex}};
+@define-color unfocused_borders {{colors.surface_container_high.default.hex}};
+
+@define-color link_color {{colors.primary.default.hex}};
+@define-color visited_link_color {{colors.tertiary.default.hex}};
+@define-color error_color {{colors.error.default.hex}};
+@define-color warning_color {{colors.tertiary.default.hex}};
+@define-color success_color {{colors.secondary.default.hex}};
+
 /* Window chrome: toolbar, path bar, sidebar and the space around file views. */
 window.background,
 .background,
@@ -31,6 +83,12 @@ window.background,
   background-color: {{colors.surface.default.hex}};
 }
 
+/* `background-image: none` on every rule below that names a background-colour, and
+ * it is not decoration: stock Adwaita paints headerbars, buttons, entries and
+ * progress bars with a linear-gradient in `background-image`, which composites *over*
+ * whatever `background-color` is set to. Setting only the colour therefore changes
+ * nothing visible -- that is the whole of the cream titlebar and the washed-out
+ * dialog buttons. The gradient has to be cleared for the colour to be seen at all. */
 headerbar,
 .titlebar,
 toolbar,
@@ -41,12 +99,91 @@ menubar,
 .thunar .location-buttons {
   color: {{colors.on_surface.default.hex}};
   background-color: {{colors.surface_container.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+  box-shadow: none;
+  text-shadow: none;
+}
+
+/* The title is its own label and inherits nothing useful from the headerbar, so an
+ * unstyled one stays at the fallback near-black.
+ *
+ * Matched by CLASS, never as a bare `headerbar label`. A label inside a headerbar
+ * *button* is also a headerbar label, and a direct match on the label node beats the
+ * colour it would otherwise inherit from the button -- which is how the accent Select
+ * button ended up with a white label on an orange fill instead of on_primary. */
+headerbar .title,
+.titlebar .title {
+  color: {{colors.on_surface.default.hex}};
+  text-shadow: none;
+}
+
+headerbar .subtitle,
+.titlebar .subtitle {
+  color: {{colors.on_surface_variant.default.hex}};
 }
 
 paned > separator,
 separator,
 .separator {
-  background-color: {{colors.outline.default.hex}};
+  background-color: {{colors.surface_container_high.default.hex}};
+}
+
+/* The places sidebar needs its leaf nodes coloured BY NAME -- both of them.
+ *
+ * `.sidebar` matches the list and paints its background, but neither the `label` nor the
+ * `image` inside a row picks the colour up, so both fall back to GTK's default: pure
+ * #000000 on a #2d2e3b ground, about 1.9:1, which is the "characters on the left are
+ * black" report. Symbolic icons have the same problem for a second reason -- they are
+ * recoloured to the `color` of the image node itself, never to an ancestor's.
+ *
+ * Measure, do not eyeball, when checking this: at a 300% upscale the antialiased edges
+ * of black glyphs read as mid-grey and the labels look merely dim. Crop the glyph box
+ * and read the histogram (`magick shot.png -crop WxH+X+Y txt: | grep -oE '#[0-9A-F]{6}'
+ * | sort | uniq -c | sort -rn`) -- the fallback shows up unambiguously as #000000. */
+placessidebar label,
+placessidebar row label,
+placessidebar image,
+placessidebar row image,
+.sidebar label,
+.sidebar row label,
+.sidebar image,
+.sidebar row image,
+.shortcuts-pane label,
+.shortcuts-pane image {
+  color: {{colors.on_surface.default.hex}};
+}
+
+placessidebar image,
+placessidebar row image,
+.sidebar image,
+.sidebar row image,
+.shortcuts-pane image {
+  -gtk-icon-style: symbolic;
+}
+
+placessidebar row:selected label,
+placessidebar row:selected image,
+.sidebar row:selected label,
+.sidebar row:selected image {
+  color: {{colors.on_primary_container.default.hex}};
+}
+
+/* Treeview column headers are square, and carry one shared rule line rather than a
+ * box each. Adwaita draws them as plain buttons, so the dialog `button` radius below
+ * reaches them and turns a column header row into a strip of pills. */
+treeview header button,
+treeview.view header button,
+columnview header button,
+.view header button {
+  border-radius: 0;
+  border-top: none;
+  border-left: none;
+  border-right: none;
+  border-bottom: 1px solid {{colors.surface_container_high.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+  background-image: none;
+  box-shadow: none;
 }
 
 /* Thunar's shortcuts/tree panes and the standard file views. */
@@ -93,7 +230,10 @@ menu,
 menuitem {
   color: {{colors.on_surface.default.hex}};
   background-color: {{colors.surface_container.default.hex}};
-  border-color: {{colors.outline.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+  text-shadow: none;
+  box-shadow: none;
 }
 
 button:hover,
@@ -102,6 +242,25 @@ menuitem:hover,
 menuitem:active {
   color: {{colors.on_primary.default.hex}};
   background-color: {{colors.primary.default.hex}};
+  background-image: none;
+}
+
+/* A disabled button is the one state that must NOT take the fills above -- an
+ * unavailable Open button that looks identical to an available one is worse than an
+ * unthemed one. */
+button:disabled,
+combobox button:disabled,
+entry:disabled,
+spinbutton:disabled {
+  color: {{colors.outline.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+}
+
+button:disabled label,
+button:disabled image {
+  color: {{colors.outline.default.hex}};
 }
 
 entry:focus,
@@ -110,8 +269,10 @@ spinbutton:focus {
   box-shadow: inset 0 0 0 1px {{colors.primary.default.hex}};
 }
 
+/* A dimmed foreground rather than `outline`, for the same hue reason as the hairlines:
+ * a scrollbar in #78847d is a green stripe down the side of a blue-grey dialog. */
 scrollbar slider {
-  background-color: {{colors.outline.default.hex}};
+  background-color: alpha({{colors.on_surface.default.hex}}, 0.35);
 }
 
 scrollbar slider:hover,
@@ -153,7 +314,7 @@ messagedialog .dialog-action-area,
 dialog .dialog-action-box,
 dialog .dialog-action-area {
   background-color: {{colors.surface.default.hex}};
-  border-top: 1px solid {{colors.outline.default.hex}};
+  border-top: 1px solid {{colors.surface_container_high.default.hex}};
 }
 
 messagedialog button,
@@ -168,7 +329,21 @@ messagedialog button.suggested-action,
 button.suggested-action {
   color: {{colors.on_primary.default.hex}};
   background-color: {{colors.primary.default.hex}};
+  background-image: none;
   border-color: {{colors.primary.default.hex}};
+  text-shadow: none;
+}
+
+/* The label node has to be named explicitly. Adwaita hard-codes `color: white` on a
+ * suggested-action button, and a rule that only colours the *button* loses to any rule
+ * that matches the label directly. on_primary is the palette's own answer to "what goes
+ * on top of primary" -- #23232e here, i.e. dark on the orange, not white. */
+dialog button.suggested-action label,
+messagedialog button.suggested-action label,
+headerbar button.suggested-action label,
+button.suggested-action label,
+button.suggested-action image {
+  color: {{colors.on_primary.default.hex}};
 }
 
 dialog button.destructive-action,
@@ -176,7 +351,17 @@ messagedialog button.destructive-action,
 button.destructive-action {
   color: {{colors.on_error.default.hex}};
   background-color: {{colors.error.default.hex}};
+  background-image: none;
   border-color: {{colors.error.default.hex}};
+  text-shadow: none;
+}
+
+dialog button.destructive-action label,
+messagedialog button.destructive-action label,
+headerbar button.destructive-action label,
+button.destructive-action label,
+button.destructive-action image {
+  color: {{colors.on_error.default.hex}};
 }
 
 /* Menus and popovers, which is what a right-click anywhere lands in. */
@@ -187,13 +372,13 @@ menu,
 .menu,
 .context-menu {
   border-radius: {{radius}}px;
-  border: 1px solid {{colors.outline.default.hex}};
+  border: 1px solid {{colors.surface_container_high.default.hex}};
   background-color: {{colors.surface_container.default.hex}};
 }
 
 popover > arrow {
   background-color: {{colors.surface_container.default.hex}};
-  border-color: {{colors.outline.default.hex}};
+  border-color: {{colors.surface_container_high.default.hex}};
 }
 
 /* Tooltips. Small, and the one GTK node that is dark-on-dark by default under a
@@ -210,11 +395,21 @@ tooltip.background {
 progressbar progress,
 levelbar block.filled {
   background-color: {{colors.primary.default.hex}};
+  background-image: none;
 }
 
+progressbar trough,
+levelbar block.empty {
+  background-color: {{colors.surface_container_high.default.hex}};
+  background-image: none;
+}
+
+/* `background-image: none` is safe on a check: Adwaita draws the tick itself through
+ * -gtk-icon-source, not through the background, so only the gradient is cleared. */
 check:checked,
 radio:checked {
   color: {{colors.on_primary.default.hex}};
   background-color: {{colors.primary.default.hex}};
+  background-image: none;
   border-color: {{colors.primary.default.hex}};
 }

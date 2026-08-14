@@ -53,6 +53,15 @@ Singleton {
 
     // Theming (SPEC §4.13)
     readonly property string themeSource: root.data.themeSource ?? "wallpaper"  // wallpaper | manual | pinned
+
+    // Light or dark, but only as a *fallback* for a shell that cannot ask gsettings
+    // itself -- Services/Colors.qml seeds from this and then lets the live watcher
+    // override it. Nothing in the desktop shell ever writes it; bin/zephyr-greeter puts
+    // the desktop's real answer into the greeter's copy of this file, because the
+    // `greeter` account has no session bus and gsettings there reports the key as unset
+    // whatever the desktop is set to. That is what brought the login screen up in light
+    // mode over a dark desktop.
+    readonly property bool colorSchemeDark: root.data.colorSchemeDark ?? true
     readonly property string themeAlgo: root.data.themeAlgo ?? "vivid"
     readonly property string themeManualAccent: root.data.themeManualAccent ?? "#89b4fa"
     readonly property var themeTargets: root.data.themeTargets ?? root.defaultThemeTargets

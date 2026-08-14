@@ -18,7 +18,13 @@ Singleton {
 
     readonly property string file: Quickshell.cachePath("palette.json")
 
-    property bool dark: true
+    // Seeded from the settings file rather than hardcoded, because one of the two shells
+    // that read this cannot answer the question for itself: the greeter runs as a system
+    // user with no session bus, so `gsettings` there reports the key as unset no matter
+    // what the desktop is set to. bin/zephyr-greeter snapshots the real answer into the
+    // greeter's copy of settings.json, and this is where it lands. The watchers below
+    // still win the moment they have something to say.
+    property bool dark: Settings.colorSchemeDark
 
     readonly property var _json: {
         const raw = source.text();
@@ -95,11 +101,25 @@ Singleton {
     // by this gsettings key -- unrelated to DMS, and the same key GTK apps
     // themselves read. `gsettings monitor` blocks and prints a line on every
     // change, so one long-lived process keeps us synced with no polling.
+    // Both readers go through this rather than testing for "prefer-dark" alone. The key
+    // has three values, and the third one is the trap: `default` means the user has never
+    // expressed a preference, which is not the same as having asked for light. Treating
+    // it as light is what brought the greeter up in light mode over a dark desktop --
+    // `gsettings` answers `default` for a user with no session bus of its own, which the
+    // `greeter` account is, so the honest reading of `default` is "no answer, keep what
+    // you were given".
+    function _applyScheme(text: string) {
+        if (text.includes("prefer-dark"))
+            root.dark = true;
+        else if (text.includes("prefer-light"))
+            root.dark = false;
+    }
+
     Process {
         running: true
         command: ["gsettings", "monitor", "org.gnome.desktop.interface", "color-scheme"]
         stdout: SplitParser {
-            onRead: line => root.dark = line.includes("prefer-dark")
+            onRead: line => root._applyScheme(line)
         }
     }
 
@@ -107,7 +127,7 @@ Singleton {
         running: true
         command: ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"]
         stdout: StdioCollector {
-            onStreamFinished: root.dark = text.includes("prefer-dark")
+            onStreamFinished: root._applyScheme(String(text))
         }
     }
 }

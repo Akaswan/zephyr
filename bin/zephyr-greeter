@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Install and sync Zephyr's greeter -- the login screen greetd shows on vt1.
+
+The greeter is not a separate program. It is this same shell tree loaded with a
+different root (`greeter.qml` instead of `shell.qml`), so the login screen is drawn
+by the same Config, the same Style engine and the same Widgets as the desktop and
+cannot drift away from them. What it replaces is `dms-greeter`, which was the last
+DankMaterialShell process on the machine and the one surface that ignored Zephyr's
+palette, style and radius entirely.
+
+Three problems have to be solved for that to work, and this script is all three:
+
+1. *Reach.* greetd runs the greeter as the unprivileged `greeter` user, which cannot
+   read a home directory at mode 700. So the tree is copied to a place it can read.
+
+2. *State.* Config/Theme and Config/Style read Services/Colors and Services/Settings,
+   which read `Quickshell.cachePath("palette.json")` and
+   `Quickshell.statePath("settings.json")` -- both under the *running user's* home.
+   Those paths are `$XDG_*_HOME/quickshell/by-shell/<md5 of the loaded qml file>`, so
+   a snapshot can be dropped exactly where the greeter will look for it. The hash is
+   computed here rather than guessed at, which is why the copy's path is fixed.
+
+3. *A compositor.* A QML greeter is a Wayland client and needs something to be a
+   client of. greetd's session command is therefore a small wrapper that starts niri
+   with a greeter-only config, which spawns quickshell as a layer surface inside it --
+   the same arrangement dms-greeter used, minus the Go binary.
+
+Usage:
+    zephyr-greeter state             # refresh palette/settings/wallpaper only -- no root
+    zephyr-greeter sync              # state, plus the shell tree and the session config
+    zephyr-greeter install           # sync, write the wrapper, point greetd at it
+    zephyr-greeter status            # what is wired up right now
+    zephyr-greeter restore           # put the previous greetd config back
+
+`sync` and `install` write the code and must run under sudo; the user whose palette
+and settings get snapshotted is $SUDO_USER, or --user. `state` deliberately does not:
+`install` hands the four snapshot directories to the desktop user, so
+Services/GreeterSync.qml can run it on every theme, wallpaper and style change and the
+login screen stays in step by itself. A snapshot you have to remember to refresh under
+sudo is a snapshot that is stale by the second wallpaper.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+GREETER_USER = "greeter"
+GREETER_HOME = Path("/var/cache/zephyr-greeter")
+SHELL_DIR = GREETER_HOME / "shell"
+ENTRY = SHELL_DIR / "greeter.qml"
+SESSION_CONFIG = GREETER_HOME / "session.kdl"
+WRAPPER = Path("/usr/local/bin/zephyr-greeter-session")
+GREETD_CONFIG = Path("/etc/greetd/config.toml")
+
+# Everything the greeter's imports can reach, plus the vendored icon font. The docs,
+# the tools and the git history are left behind -- not for size, but because what is
+# readable by an unprivileged system user should be the smallest thing that works.
+COPY = ["greeter.qml", "Config", "Services", "Widgets", "Modules", "Assets"]
+
+
+def die(message: str) -> None:
+    print(f"zephyr-greeter: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def need_root() -> None:
+    if os.geteuid() != 0:
+        die("must run as root (use sudo)")
+
+
+def source_user(explicit: str | None) -> pwd.struct_passwd:
+    """Whose palette and settings the greeter should wear."""
+    name = explicit or os.environ.get("SUDO_USER")
+    if not name:
+        die("cannot tell which user to snapshot -- pass --user")
+    try:
+        return pwd.getpwnam(name)
+    except KeyError:
+        die(f"no such user: {name}")
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def shell_hash(qml_path: Path) -> str:
+    """Quickshell's per-shell directory name: md5 of the loaded QML file's path.
+
+    Verified against the running shell rather than assumed --
+    md5("/home/<user>/.config/quickshell/zephyr/shell.qml") is the directory the live
+    settings.json is in. This is the one piece of the design that reaches into
+    Quickshell's internals, so it is stated plainly here instead of being buried in a
+    path expression.
+    """
+    return hashlib.md5(str(qml_path).encode()).hexdigest()
+
+
+def user_state(user: pwd.struct_passwd) -> tuple[Path, Path]:
+    """The running shell's palette and settings files, for the given user."""
+    home = Path(user.pw_dir)
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")
+    state_home = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state")
+
+    # The *user's* shell, not the greeter's: shell.qml, in their own config directory.
+    live = shell_hash(home / ".config/quickshell/zephyr/shell.qml")
+
+    return (
+        cache_home / "quickshell/by-shell" / live / "palette.json",
+        state_home / "quickshell/by-shell" / live / "settings.json",
+    )
+
+
+def chown_tree(path: Path, uid: int, gid: int) -> None:
+    os.chown(path, uid, gid)
+    for child in path.rglob("*"):
+        os.chown(child, uid, gid)
+
+
+def state_dirs() -> tuple[Path, Path, Path, Path]:
+    """The four directories the *snapshot* lives in, as opposed to the code.
+
+    Split out because these are the ones the desktop user has to be able to write
+    without asking for a password -- see `install`'s ownership pass. Everything else
+    under the greeter home stays root-installed and greeter-readable.
+    """
+    digest = shell_hash(ENTRY)
+    return (
+        GREETER_HOME / ".cache/quickshell/by-shell" / digest,
+        GREETER_HOME / ".local/state/quickshell/by-shell" / digest,
+        GREETER_HOME / "wallpapers",
+        GREETER_HOME / ".config/niri",
+        GREETER_HOME / ".local/share/icons",
+    )
+
+
+def replace(path: Path, body: str | bytes) -> None:
+    """Write over a file that may currently belong to the greeter user.
+
+    Unlinked first rather than truncated: after a login the greeter owns
+    `last-session.json` beside these, and the shared directory is group-writable so
+    both accounts can create files in it -- but neither can open the *other's* file
+    for writing. Removing and recreating turns that into a directory permission,
+    which both of them have.
+    """
+    if path.exists():
+        path.unlink()
+    if isinstance(body, bytes):
+        path.write_bytes(body)
+    else:
+        path.write_text(body)
+
+
+# ---------------------------------------------------------------------------
+# the snapshot -- the half that runs on every theme change, without root
+
+
+def snapshot(user: pwd.struct_passwd) -> None:
+    """Copy the user's palette, settings and wallpapers into the greeter's state.
+
+    This is what makes the login screen follow the desktop. It is deliberately the
+    only part of the install that does not need privilege: a snapshot that has to be
+    refreshed by hand under sudo is a snapshot that is out of date by the second
+    wallpaper change, which is exactly what the greeter it replaced got wrong.
+    """
+    cache_dir, state_dir, walls, niri_dir, icons_dir = state_dirs()
+
+    if not cache_dir.is_dir() or not state_dir.is_dir():
+        print("zephyr-greeter: not installed yet, nothing to snapshot", file=sys.stderr)
+        return
+
+    palette_src, settings_src = user_state(user)
+    if not palette_src.exists():
+        die(f"no palette at {palette_src} -- run the shell once first")
+
+    replace(cache_dir / "palette.json", palette_src.read_bytes())
+
+    settings = {}
+    if settings_src.exists():
+        try:
+            settings = json.loads(settings_src.read_text())
+        except json.JSONDecodeError:
+            print("zephyr-greeter: settings.json is unreadable, using defaults", file=sys.stderr)
+
+    # ---- the wallpaper ----
+    # Copied and re-pointed, because the paths in settings.json are inside a home
+    # directory the greeter cannot open. Without this the greeter comes up on a flat
+    # background colour and both frosted styles have nothing to sample -- which is most
+    # of what makes them look like themselves.
+    walls.mkdir(parents=True, exist_ok=True)
+
+    def adopt(path: str) -> str:
+        if not path:
+            return ""
+        src = Path(path)
+        if not src.is_file():
+            return ""
+        dst = walls / src.name
+        if not dst.exists():
+            shutil.copy2(src, dst)
+        return str(dst)
+
+    # ---- light or dark ----
+    # Asked here, on the desktop side, because the greeter cannot ask it: gsettings needs
+    # a session bus to answer and the `greeter` account has none, so it reports the key as
+    # unset and Colors' "is it prefer-dark?" test came out false -- a light login screen in
+    # front of a dark desktop. Services/Settings.qml reads this back as `colorSchemeDark`.
+    settings["colorSchemeDark"] = gsettings("color-scheme") != "prefer-light"
+
+    settings["wallpaper"] = adopt(settings.get("wallpaper", ""))
+    per_output = settings.get("wallpapersPerOutput") or {}
+    settings["wallpapersPerOutput"] = {
+        name: adopted for name, path in per_output.items() if (adopted := adopt(path))
+    }
+
+    # Wallpapers nobody points at any more. Left behind, the greeter directory grows a
+    # copy of every image ever set -- these are 2880x1800 photographs.
+    keep = {Path(p).name for p in [settings["wallpaper"], *settings["wallpapersPerOutput"].values()] if p}
+    for stale in walls.iterdir():
+        if stale.name not in keep:
+            stale.unlink()
+
+    replace(state_dir / "settings.json", json.dumps(settings, indent=2))
+
+    # ---- niri's own config ----
+    # Not the config the greeter session runs (that is session.kdl). This is the user's,
+    # copied so Config/Theme's NiriConfig finds the same gaps, corner radius and
+    # focus-ring accent the desktop uses -- the shell reads those back out of niri rather
+    # than holding a second copy, so without them the greeter's radius and accent
+    # silently fall back to the palette's. zephyr.kdl is regenerated by NiriWrite on any
+    # theme change, which is why this belongs in the snapshot and not in the install.
+    niri_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("config.kdl", "zephyr.kdl"):
+        src = Path(user.pw_dir) / ".config/niri" / name
+        if src.is_file():
+            replace(niri_dir / name, src.read_bytes())
+
+    adopt_cursor(user, niri_dir, icons_dir)
+
+
+def gsettings(key: str) -> str:
+    """One `org.gnome.desktop.interface` key, unquoted, or "" if it cannot be read."""
+    result = subprocess.run(
+        ["gsettings", "get", "org.gnome.desktop.interface", key],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return ""
+    return result.stdout.strip().strip("'\"")
+
+
+def adopt_cursor(user: pwd.struct_passwd, niri_dir: Path, icons_dir: Path) -> None:
+    """Give the greeter's compositor the same pointer the desktop uses.
+
+    niri only knows the cursor by *name*, and a name it cannot resolve silently falls back
+    to Adwaita -- so a theme installed under the user's own `~/.local/share/icons`, which
+    is where anything hand-made lives, is invisible to the greeter no matter what the
+    config says. The theme is therefore copied as well as named. System themes under
+    /usr/share/icons are already readable and are left where they are.
+
+    The block goes in its own file that session.kdl includes, rather than into session.kdl
+    itself: session.kdl is written by `sync` and owned by root, and the point of the
+    snapshot is that it can be refreshed without a password.
+    """
+    theme = gsettings("cursor-theme") or "Adwaita"
+    size = gsettings("cursor-size") or "24"
+
+    replace(niri_dir / "cursor.kdl", f"""// Generated by bin/zephyr-greeter. Follows the desktop's cursor-theme gsetting.
+cursor {{
+    xcursor-theme "{theme}"
+    xcursor-size {size}
+}}
+""")
+
+    # Named first, copied second, and the copy is allowed to fail: the icons directory is
+    # only writable after an `install` that knew about it, and a greeter installed before
+    # this existed should keep working with a cursor it names but cannot yet carry.
+    if not os.access(icons_dir if icons_dir.is_dir() else icons_dir.parent, os.W_OK):
+        print("zephyr-greeter: cursor theme not copied -- run `sudo zephyr-greeter sync`", file=sys.stderr)
+        return
+
+    home = Path(user.pw_dir)
+    for base in (home / ".local/share/icons", home / ".icons"):
+        src = base / theme
+        if not (src / "cursors").is_dir():
+            continue
+
+        dst = icons_dir / theme
+        # Copied only when it is actually out of date. This is 20MB of PNG-in-Xcursor for
+        # the theme on this machine, and a cursor theme changes about once a year -- while
+        # this function runs on every wallpaper change.
+        if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+            break
+        if dst.exists():
+            shutil.rmtree(dst)
+        icons_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, dst)
+        break
+
+
+# ---------------------------------------------------------------------------
+# sync
+
+
+def sync(user: pwd.struct_passwd) -> None:
+    need_root()
+
+    try:
+        greeter = pwd.getpwnam(GREETER_USER)
+    except KeyError:
+        die(f"no {GREETER_USER!r} user -- install greetd first")
+
+    root = repo_root()
+    for name in COPY:
+        if not (root / name).exists():
+            die(f"missing {name} in {root} -- run this from the Zephyr checkout")
+
+    # ---- the tree ----
+    # Replaced wholesale rather than merged: a file deleted from the repo has to
+    # disappear from the greeter too, and a stale QML file that is still imported is a
+    # login screen running last month's code.
+    if SHELL_DIR.exists():
+        shutil.rmtree(SHELL_DIR)
+    SHELL_DIR.mkdir(parents=True)
+
+    for name in COPY:
+        src = root / name
+        dst = SHELL_DIR / name
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+
+    for path in state_dirs():
+        path.mkdir(parents=True, exist_ok=True)
+
+    snapshot(user)
+
+    SESSION_CONFIG.write_text(session_config())
+
+    # Validated before it can ever be the thing standing between the machine and a
+    # login. A greeter that fails to start is a machine with no graphical way in.
+    result = subprocess.run(
+        ["niri", "validate", "-c", str(SESSION_CONFIG)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        die(f"generated niri config is invalid:\n{result.stderr.strip()}")
+
+    chown_tree(GREETER_HOME, greeter.pw_uid, greeter.pw_gid)
+    subprocess.run(["chmod", "-R", "u=rwX,go=rX", str(GREETER_HOME)], check=True)
+
+    # ---- the shared half ----
+    # The four snapshot directories are handed to the desktop user, group `greeter`,
+    # group-writable -- and this is the whole reason `state` can run unprivileged from
+    # the running shell. Both accounts need to write here: the user rewrites the palette
+    # and settings on every theme change, and the greeter writes its own
+    # last-session.json after a login. Owner-plus-group covers both without either being
+    # able to touch the code in shell/, which stays root-installed.
+    #
+    # Files inside are left alone: `replace()` unlinks before writing, so a file owned by
+    # the other account is not an obstacle once the directory is writable.
+    for path in state_dirs():
+        path.mkdir(parents=True, exist_ok=True)
+        os.chown(path, user.pw_uid, greeter.pw_gid)
+        path.chmod(0o775)
+        for child in path.iterdir():
+            if child.is_file():
+                child.chmod(0o664)
+
+    print(f"zephyr-greeter: synced {root} -> {SHELL_DIR}")
+    print(f"zephyr-greeter: snapshot writable by {user.pw_name} -- the shell keeps it current")
+
+
+def session_config() -> str:
+    """The niri that hosts the greeter: one output, one client, no desktop.
+
+    Kept to nodes this niri accepts and nothing else -- every line here is a line that
+    can stop the machine from reaching a login prompt, so `sync` validates the result
+    before writing anything that points at it.
+    """
+    return f"""// Generated by bin/zephyr-greeter. Edits are overwritten on the next sync.
+//
+// The compositor greetd starts on vt1. Its only job is to host one layer surface:
+// Zephyr's greeter, spawned below. There is no bar, no keybinds and no way to reach a
+// shell from here -- the one binding is the usual escape hatch back to a text console.
+
+input {{
+    keyboard {{
+        xkb {{}}
+        numlock
+    }}
+
+    touchpad {{
+        tap
+        natural-scroll
+    }}
+}}
+
+layout {{
+    gaps 0
+    focus-ring {{
+        off
+    }}
+    border {{
+        off
+    }}
+}}
+
+cursor {{
+    hide-when-typing
+}}
+
+// The pointer theme, snapshotted from the desktop's gsettings on every refresh. Its own
+// file because this one is root-owned and that one has to stay writable without a
+// password -- see adopt_cursor().
+include "{GREETER_HOME / '.config/niri/cursor.kdl'}"
+
+prefer-no-csd
+
+hotkey-overlay {{
+    skip-at-startup
+}}
+
+spawn-at-startup "qs" "-p" "{ENTRY}"
+
+binds {{
+    Ctrl+Alt+Delete {{ quit skip-confirmation=true; }}
+}}
+"""
+
+
+# ---------------------------------------------------------------------------
+# install
+
+
+WRAPPER_BODY = f"""#!/bin/sh
+# Generated by bin/zephyr-greeter. greetd runs this as the `{GREETER_USER}` user.
+#
+# HOME is redirected before niri starts, and that is the whole trick: Quickshell derives
+# its per-shell cache and state directories from it, so the snapshot `zephyr-greeter
+# sync` wrote is exactly where Services/Colors and Services/Settings go looking. The XDG
+# variables are set explicitly rather than left to default off HOME, because greetd's PAM
+# stack may already have put something else in them.
+set -e
+
+export HOME={GREETER_HOME}
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_STATE_HOME="$HOME/.local/state"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_SESSION_TYPE=wayland
+export QT_QPA_PLATFORM=wayland
+
+exec niri -c "{SESSION_CONFIG}"
+"""
+
+
+def install(user: pwd.struct_passwd) -> None:
+    need_root()
+    sync(user)
+
+    WRAPPER.parent.mkdir(parents=True, exist_ok=True)
+    WRAPPER.write_text(WRAPPER_BODY)
+    WRAPPER.chmod(0o755)
+
+    if not GREETD_CONFIG.exists():
+        die(f"{GREETD_CONFIG} does not exist -- is greetd installed?")
+
+    current = GREETD_CONFIG.read_text()
+    if str(WRAPPER) in current:
+        print("zephyr-greeter: greetd already points here")
+        return
+
+    # Backed up beside the file, with the command it used to run, so `restore` is a copy
+    # and not a reconstruction. This is the edit that can lock the machine out of its own
+    # login screen, so the way back has to exist before it is made.
+    backup = GREETD_CONFIG.with_suffix(".toml.pre-zephyr")
+    if not backup.exists():
+        backup.write_text(current)
+
+    updated = re.sub(
+        r'^(\s*command\s*=\s*).*$',
+        lambda m: f'{m.group(1)}"{WRAPPER}"',
+        current,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if updated == current:
+        die(f"could not find a `command =` line in {GREETD_CONFIG} -- edit it by hand")
+
+    GREETD_CONFIG.write_text(updated)
+
+    print(f"zephyr-greeter: {GREETD_CONFIG} -> {WRAPPER}")
+    print(f"zephyr-greeter: previous config saved at {backup}")
+    print("zephyr-greeter: takes effect at the next logout or reboot")
+
+
+def restore() -> None:
+    need_root()
+
+    backup = GREETD_CONFIG.with_suffix(".toml.pre-zephyr")
+    if not backup.exists():
+        die(f"no backup at {backup}")
+
+    GREETD_CONFIG.write_text(backup.read_text())
+    print(f"zephyr-greeter: restored {GREETD_CONFIG} from {backup}")
+
+
+def status() -> None:
+    print(f"greeter tree   {SHELL_DIR}  {'present' if ENTRY.exists() else 'MISSING'}")
+    print(f"session config {SESSION_CONFIG}  {'present' if SESSION_CONFIG.exists() else 'MISSING'}")
+    print(f"wrapper        {WRAPPER}  {'present' if WRAPPER.exists() else 'MISSING'}")
+
+    if ENTRY.exists():
+        digest = shell_hash(ENTRY)
+        palette = GREETER_HOME / ".cache/quickshell/by-shell" / digest / "palette.json"
+        settings = GREETER_HOME / ".local/state/quickshell/by-shell" / digest / "settings.json"
+        print(f"palette        {palette}  {'present' if palette.exists() else 'MISSING'}")
+        print(f"settings       {settings}  {'present' if settings.exists() else 'MISSING'}")
+
+    if GREETD_CONFIG.exists():
+        for line in GREETD_CONFIG.read_text().splitlines():
+            if line.strip().startswith("command"):
+                wired = str(WRAPPER) in line
+                print(f"greetd         {line.strip()}  {'-> zephyr' if wired else '-> NOT zephyr'}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="zephyr-greeter", description=__doc__)
+    parser.add_argument("action", choices=["state", "sync", "install", "status", "restore"])
+    parser.add_argument("--user", help="whose palette and settings to snapshot (default: $SUDO_USER)")
+    args = parser.parse_args()
+
+    if args.action == "status":
+        status()
+    elif args.action == "restore":
+        restore()
+    elif args.action == "state":
+        # No root, and the user is whoever is running it -- this is the one the shell
+        # calls, on every theme, wallpaper and style change.
+        snapshot(pwd.getpwuid(os.getuid()) if not args.user else source_user(args.user))
+    elif args.action == "sync":
+        sync(source_user(args.user))
+    else:
+        install(source_user(args.user))
+
+
+if __name__ == "__main__":
+    main()
