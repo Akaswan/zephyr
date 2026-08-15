@@ -1,0 +1,499 @@
+{
+  "$schema": "vscode://schemas/color-theme",
+  "name": "Zephyr Dark",
+  "semanticHighlighting": true,
+  //
+  // Zephyr's own VS Code theme. Shadows the DMS template of the same name --
+  // bin/zephyr-theme's find_template resolves Assets/templates first -- and it exists
+  // because the DMS mapping had every VS Code surface clustered on two adjacent rungs
+  // of the ladder. Measured against the live shell: VS Code's chrome spanned five
+  // levels of brightness where the settings window spans twenty, so it read as one
+  // flat navy slab beside a window that reads as layered glass. That is what "the
+  // vscode theme is off" was.
+  //
+  // ---- the mapping ----
+  //
+  // VS Code has the same layout as Modules/Settings/SettingsWindow.qml -- a dark rail
+  // and list on the left, a lighter content field on the right -- so it gets the same
+  // role vocabulary (DESIGN.md §1), and the ladder does the rest:
+  //
+  //   background                 Panel    the window's frame: title bar, activity bar,
+  //                                       side bar, bottom panel, status bar
+  //   surface                    Card     the content field: editor, terminal, the
+  //                                       active tab that belongs to it
+  //   surface_container          --       tab strip, inactive tabs, breadcrumbs,
+  //                                       section headers, the current-line highlight
+  //   surface_container_high     Well     things that hold a value or float above the
+  //                                       content: inputs, dropdowns, menus, widgets,
+  //                                       notifications, hovered rows
+  //   surface_container_highest  Control  pressable and nearest the viewer: focused
+  //                                       rows, badges, keybinding chips, toolbar hover
+  //
+  // A Panel is DARKER than the Card on it. That is the shell's ordering, not VS Code's
+  // usual editor-is-darkest convention, and it is the point: the sidebar has to recede
+  // from the editor the way the settings nav column recedes from its cards, or the two
+  // windows do not look like they came from the same desktop.
+  //
+  // Colour is spent the way it is in the bar (CLAUDE.md, "Colour in the bar"): the
+  // accent marks what is active or selected and nothing else. Chrome is neutral.
+  //
+  // No light counterpart -- `light_template` still resolves to the DMS one, and the
+  // ground ladder this is built against is dark-mode only (apply_ground_ladder).
+  //
+  "colors": {
+    //
+    // Core foreground + background hierarchy
+    //
+    "foreground": "{{colors.on_surface.dark.hex}}",
+    "editor.background": "{{colors.surface.dark.hex}}",
+    "editor.foreground": "{{colors.on_surface.dark.hex}}",
+    "errorForeground": "{{colors.error.dark.hex}}",
+    "descriptionForeground": "{{colors.outline.dark.hex}}",
+    "disabledForeground": "{{colors.outline.dark.hex}}",
+    "icon.foreground": "{{colors.on_surface.dark.hex}}",
+    "widget.border": "{{colors.outline_variant.dark.hex}}",
+    "widget.shadow": "{{colors.shadow.dark.hex}}55",
+    "sash.hoverBorder": "{{colors.primary.dark.hex}}",
+    //
+    // Borders + dividers. `outline` is a hue-tinted role and is the wrong colour for a
+    // hairline -- the same trap Assets/templates/gtk-apps.css records. Edges come off
+    // the elevation ladder.
+    //
+    "focusBorder": "{{colors.primary.dark.hex}}",
+    "contrastBorder": "{{colors.surface_container_high.dark.hex}}00",
+    "panel.border": "{{colors.surface_container_high.dark.hex}}",
+    "panelTitle.activeBorder": "{{colors.primary.dark.hex}}",
+    "sideBar.border": "{{colors.surface_container_high.dark.hex}}",
+    "sideBarSectionHeader.border": "{{colors.surface_container_high.dark.hex}}00",
+    "editorGroup.border": "{{colors.surface_container_high.dark.hex}}",
+    "tab.border": "{{colors.surface_container.dark.hex}}",
+    "titleBar.border": "{{colors.surface_container_high.dark.hex}}00",
+    "statusBar.border": "{{colors.surface_container_high.dark.hex}}00",
+    "activityBar.border": "{{colors.surface_container_high.dark.hex}}",
+    "menu.border": "{{colors.surface_container_high.dark.hex}}",
+    "editorWidget.border": "{{colors.surface_container_high.dark.hex}}",
+    "selection.background": "{{colors.primary_container.dark.hex}}99",
+    //
+    // ---- Panel: the window's frame ----------------------------------------
+    //
+    "titleBar.activeBackground": "{{colors.background.dark.hex}}",
+    "titleBar.inactiveBackground": "{{colors.background.dark.hex}}",
+    "titleBar.activeForeground": "{{colors.on_surface.dark.hex}}",
+    "titleBar.inactiveForeground": "{{colors.outline.dark.hex}}",
+    "commandCenter.background": "{{colors.surface_container.dark.hex}}",
+    "commandCenter.foreground": "{{colors.on_surface.dark.hex}}",
+    "commandCenter.border": "{{colors.surface_container_high.dark.hex}}",
+    "commandCenter.activeBackground": "{{colors.surface_container_high.dark.hex}}",
+    "commandCenter.activeBorder": "{{colors.primary.dark.hex}}",
+    "activityBar.background": "{{colors.background.dark.hex}}",
+    "activityBar.foreground": "{{colors.on_surface.dark.hex}}",
+    "activityBar.inactiveForeground": "{{colors.outline.dark.hex}}",
+    "activityBar.activeBorder": "{{colors.primary.dark.hex}}",
+    "activityBar.activeBackground": "{{colors.surface_container.dark.hex}}",
+    "activityBarBadge.background": "{{colors.primary.dark.hex}}",
+    "activityBarBadge.foreground": "{{colors.on_primary.dark.hex}}",
+    "activityBarTop.background": "{{colors.background.dark.hex}}",
+    "activityBarTop.foreground": "{{colors.on_surface.dark.hex}}",
+    "activityBarTop.inactiveForeground": "{{colors.outline.dark.hex}}",
+    "sideBar.background": "{{colors.background.dark.hex}}",
+    "sideBar.foreground": "{{colors.on_surface.dark.hex}}",
+    "sideBarTitle.foreground": "{{colors.on_surface.dark.hex}}",
+    "sideBarTitle.background": "{{colors.background.dark.hex}}",
+    "sideBarSectionHeader.background": "{{colors.surface_container.dark.hex}}",
+    "sideBarSectionHeader.foreground": "{{colors.on_surface.dark.hex}}",
+    "sideBarStickyScroll.background": "{{colors.surface_container.dark.hex}}",
+    "sideBarActivityBarTop.border": "{{colors.surface_container_high.dark.hex}}",
+    "panel.background": "{{colors.background.dark.hex}}",
+    "panelSection.border": "{{colors.surface_container_high.dark.hex}}",
+    "panelSectionHeader.background": "{{colors.surface_container.dark.hex}}",
+    "panelSectionHeader.foreground": "{{colors.on_surface.dark.hex}}",
+    "panelTitle.activeForeground": "{{colors.on_surface.dark.hex}}",
+    "panelTitle.inactiveForeground": "{{colors.outline.dark.hex}}",
+    "panelStickyScroll.background": "{{colors.surface_container.dark.hex}}",
+    "statusBar.background": "{{colors.background.dark.hex}}",
+    "statusBar.foreground": "{{colors.on_surface.dark.hex}}",
+    "statusBar.noFolderBackground": "{{colors.background.dark.hex}}",
+    "statusBar.noFolderForeground": "{{colors.on_surface.dark.hex}}",
+    "statusBar.debuggingBackground": "{{colors.error.dark.hex}}",
+    "statusBar.debuggingForeground": "{{colors.on_error.dark.hex}}",
+    "statusBarItem.hoverBackground": "{{colors.surface_container_high.dark.hex}}",
+    "statusBarItem.activeBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "statusBarItem.prominentBackground": "{{colors.surface_container_high.dark.hex}}",
+    "statusBarItem.prominentHoverBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "statusBarItem.remoteBackground": "{{colors.surface_container.dark.hex}}",
+    "statusBarItem.remoteForeground": "{{colors.on_surface.dark.hex}}",
+    "statusBarItem.errorBackground": "{{colors.error.dark.hex}}",
+    "statusBarItem.errorForeground": "{{colors.on_error.dark.hex}}",
+    "statusBarItem.warningBackground": "{{colors.surface_container_high.dark.hex}}",
+    "statusBarItem.warningForeground": "{{colors.tertiary.dark.hex}}",
+    "banner.background": "{{colors.surface_container_high.dark.hex}}",
+    "banner.foreground": "{{colors.on_surface.dark.hex}}",
+    "banner.iconForeground": "{{colors.primary.dark.hex}}",
+    //
+    // ---- the tab strip: one rung above the frame, one below the editor -----
+    //
+    "editorGroupHeader.tabsBackground": "{{colors.surface_container.dark.hex}}",
+    "editorGroupHeader.noTabsBackground": "{{colors.surface.dark.hex}}",
+    "editorGroupHeader.tabsBorder": "{{colors.surface_container_high.dark.hex}}",
+    "editorGroup.dropBackground": "{{colors.primary_container.dark.hex}}55",
+    "tab.activeBackground": "{{colors.surface.dark.hex}}",
+    "tab.inactiveBackground": "{{colors.surface_container.dark.hex}}",
+    "tab.hoverBackground": "{{colors.surface_container_high.dark.hex}}",
+    "tab.unfocusedActiveBackground": "{{colors.surface_container.dark.hex}}",
+    "tab.unfocusedHoverBackground": "{{colors.surface_container_high.dark.hex}}",
+    "tab.activeForeground": "{{colors.on_surface.dark.hex}}",
+    "tab.inactiveForeground": "{{colors.outline.dark.hex}}",
+    "tab.unfocusedActiveForeground": "{{colors.outline.dark.hex}}",
+    "tab.activeBorderTop": "{{colors.primary.dark.hex}}",
+    "tab.activeBorder": "{{colors.surface.dark.hex}}",
+    "tab.lastPinnedBorder": "{{colors.surface_container_high.dark.hex}}",
+    "breadcrumb.background": "{{colors.surface.dark.hex}}",
+    "breadcrumb.foreground": "{{colors.outline.dark.hex}}",
+    "breadcrumb.focusForeground": "{{colors.on_surface.dark.hex}}",
+    "breadcrumb.activeSelectionForeground": "{{colors.primary.dark.hex}}",
+    "breadcrumbPicker.background": "{{colors.surface_container_high.dark.hex}}",
+    //
+    // ---- Card: the editor itself -------------------------------------------
+    //
+    "editorStickyScroll.background": "{{colors.surface_container.dark.hex}}",
+    "editorStickyScrollHover.background": "{{colors.surface_container_high.dark.hex}}",
+    "editorGutter.background": "{{colors.surface.dark.hex}}",
+    "editorGutter.modifiedBackground": "{{colors.primary.dark.hex}}",
+    "editorGutter.addedBackground": "{{colors.secondary.dark.hex}}",
+    "editorGutter.deletedBackground": "{{colors.error.dark.hex}}",
+    "editorLineNumber.foreground": "{{colors.outline.dark.hex}}",
+    "editorLineNumber.activeForeground": "{{colors.primary.dark.hex}}",
+    "editorCursor.foreground": "{{colors.primary.dark.hex}}",
+    "editor.lineHighlightBackground": "{{colors.surface_container.dark.hex}}",
+    "editor.lineHighlightBorder": "{{colors.surface_container.dark.hex}}00",
+    "editor.rangeHighlightBackground": "{{colors.surface_container_high.dark.hex}}",
+    "editor.wordHighlightBackground": "{{colors.secondary.dark.hex}}22",
+    "editor.wordHighlightStrongBackground": "{{colors.tertiary.dark.hex}}22",
+    "editor.selectionBackground": "{{colors.primary_container.dark.hex}}99",
+    "editor.selectionHighlightBackground": "{{colors.primary_container.dark.hex}}44",
+    "editor.inactiveSelectionBackground": "{{colors.primary_container.dark.hex}}33",
+    "editor.findMatchBackground": "{{colors.primary_container.dark.hex}}",
+    "editor.findMatchHighlightBackground": "{{colors.primary_container.dark.hex}}55",
+    "editor.foldBackground": "{{colors.surface_container.dark.hex}}",
+    "editorWhitespace.foreground": "{{colors.outline.dark.hex}}66",
+    "editorIndentGuide.background1": "{{colors.surface_container_high.dark.hex}}",
+    "editorIndentGuide.activeBackground1": "{{colors.primary.dark.hex}}99",
+    "editorRuler.foreground": "{{colors.surface_container_high.dark.hex}}",
+    "editorBracketMatch.background": "{{colors.surface_container_highest.dark.hex}}",
+    "editorBracketMatch.border": "{{colors.surface_container_highest.dark.hex}}00",
+    "editorBracketHighlight.unexpectedBracket.foreground": "{{colors.error.dark.hex}}",
+    "editorOverviewRuler.background": "{{colors.surface.dark.hex}}",
+    "editorOverviewRuler.border": "{{colors.surface_container_high.dark.hex}}",
+    "editorOverviewRuler.errorForeground": "{{colors.error.dark.hex}}88",
+    "editorOverviewRuler.warningForeground": "{{colors.tertiary.dark.hex}}88",
+    "editorOverviewRuler.infoForeground": "{{colors.primary.dark.hex}}88",
+    "editorError.foreground": "{{colors.error.dark.hex}}",
+    "editorWarning.foreground": "{{colors.tertiary.dark.hex}}",
+    "editorInfo.foreground": "{{colors.primary.dark.hex}}",
+    "editorLink.activeForeground": "{{colors.primary.dark.hex}}",
+    "minimap.background": "{{colors.surface.dark.hex}}",
+    "minimapSlider.background": "{{colors.on_surface.dark.hex}}18",
+    "minimapSlider.hoverBackground": "{{colors.on_surface.dark.hex}}28",
+    "minimapSlider.activeBackground": "{{colors.on_surface.dark.hex}}38",
+    //
+    // ---- Well: floats above the content, or holds a value ------------------
+    //
+    "input.background": "{{colors.surface_container_high.dark.hex}}",
+    "input.foreground": "{{colors.on_surface.dark.hex}}",
+    "input.border": "{{colors.surface_container_high.dark.hex}}00",
+    "input.placeholderForeground": "{{colors.outline.dark.hex}}",
+    "inputOption.activeBackground": "{{colors.primary_container.dark.hex}}",
+    "inputOption.activeForeground": "{{colors.on_surface.dark.hex}}",
+    "inputOption.activeBorder": "{{colors.primary.dark.hex}}00",
+    "inputValidation.errorBackground": "{{colors.error_container.dark.hex}}",
+    "inputValidation.errorForeground": "{{colors.on_error_container.dark.hex}}",
+    "inputValidation.errorBorder": "{{colors.error.dark.hex}}",
+    "dropdown.background": "{{colors.surface_container_high.dark.hex}}",
+    "dropdown.listBackground": "{{colors.surface_container_high.dark.hex}}",
+    "dropdown.foreground": "{{colors.on_surface.dark.hex}}",
+    "dropdown.border": "{{colors.surface_container_high.dark.hex}}00",
+    "checkbox.background": "{{colors.surface_container_high.dark.hex}}",
+    "checkbox.foreground": "{{colors.on_surface.dark.hex}}",
+    "checkbox.border": "{{colors.surface_container_highest.dark.hex}}",
+    "quickInput.background": "{{colors.surface_container_high.dark.hex}}",
+    "quickInput.foreground": "{{colors.on_surface.dark.hex}}",
+    "quickInputList.focusBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "quickInputList.focusForeground": "{{colors.on_surface.dark.hex}}",
+    "quickInputTitle.background": "{{colors.surface_container_high.dark.hex}}",
+    "pickerGroup.foreground": "{{colors.primary.dark.hex}}",
+    "pickerGroup.border": "{{colors.surface_container_highest.dark.hex}}",
+    "editorWidget.background": "{{colors.surface_container_high.dark.hex}}",
+    "editorWidget.foreground": "{{colors.on_surface.dark.hex}}",
+    "editorHoverWidget.background": "{{colors.surface_container_high.dark.hex}}",
+    "editorHoverWidget.foreground": "{{colors.on_surface.dark.hex}}",
+    "editorHoverWidget.border": "{{colors.surface_container_highest.dark.hex}}",
+    "editorHoverWidget.statusBarBackground": "{{colors.surface_container.dark.hex}}",
+    "editorSuggestWidget.background": "{{colors.surface_container_high.dark.hex}}",
+    "editorSuggestWidget.foreground": "{{colors.on_surface.dark.hex}}",
+    "editorSuggestWidget.border": "{{colors.surface_container_highest.dark.hex}}",
+    "editorSuggestWidget.selectedBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "editorSuggestWidget.selectedForeground": "{{colors.on_surface.dark.hex}}",
+    "editorSuggestWidget.highlightForeground": "{{colors.primary.dark.hex}}",
+    "menu.background": "{{colors.surface_container_high.dark.hex}}",
+    "menu.foreground": "{{colors.on_surface.dark.hex}}",
+    "menu.selectionBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "menu.selectionForeground": "{{colors.on_surface.dark.hex}}",
+    "menu.separatorBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "menubar.selectionBackground": "{{colors.surface_container.dark.hex}}",
+    "menubar.selectionForeground": "{{colors.on_surface.dark.hex}}",
+    "peekViewEditor.background": "{{colors.surface_container.dark.hex}}",
+    "peekViewResult.background": "{{colors.surface_container_high.dark.hex}}",
+    "peekViewTitle.background": "{{colors.surface_container_high.dark.hex}}",
+    "peekView.border": "{{colors.primary.dark.hex}}",
+    "peekViewResult.selectionBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "peekViewEditor.matchHighlightBackground": "{{colors.primary_container.dark.hex}}99",
+    "debugToolBar.background": "{{colors.surface_container_high.dark.hex}}",
+    "notificationCenterHeader.background": "{{colors.surface_container.dark.hex}}",
+    "notificationCenterHeader.foreground": "{{colors.on_surface.dark.hex}}",
+    "notificationCenter.border": "{{colors.surface_container_highest.dark.hex}}",
+    "notifications.background": "{{colors.surface_container_high.dark.hex}}",
+    "notifications.foreground": "{{colors.on_surface.dark.hex}}",
+    "notifications.border": "{{colors.surface_container_highest.dark.hex}}",
+    "notificationToast.border": "{{colors.surface_container_highest.dark.hex}}",
+    "notificationsErrorIcon.foreground": "{{colors.error.dark.hex}}",
+    "notificationsWarningIcon.foreground": "{{colors.tertiary.dark.hex}}",
+    "notificationsInfoIcon.foreground": "{{colors.primary.dark.hex}}",
+    "welcomePage.background": "{{colors.surface.dark.hex}}",
+    "welcomePage.tileBackground": "{{colors.surface_container_high.dark.hex}}",
+    "welcomePage.tileHoverBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "walkThrough.embeddedEditorBackground": "{{colors.surface_container.dark.hex}}",
+    //
+    // ---- Control: pressable, and nearest the viewer ------------------------
+    //
+    "button.background": "{{colors.primary.dark.hex}}",
+    "button.foreground": "{{colors.on_primary.dark.hex}}",
+    "button.hoverBackground": "{{colors.primary_fixed_dim.dark.hex}}",
+    "button.secondaryBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "button.secondaryForeground": "{{colors.on_surface.dark.hex}}",
+    "button.secondaryHoverBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "badge.background": "{{colors.primary.dark.hex}}",
+    "badge.foreground": "{{colors.on_primary.dark.hex}}",
+    "progressBar.background": "{{colors.primary.dark.hex}}",
+    "toolbar.hoverBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "toolbar.activeBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "keybindingLabel.background": "{{colors.surface_container_highest.dark.hex}}",
+    "keybindingLabel.foreground": "{{colors.on_surface.dark.hex}}",
+    "keybindingLabel.border": "{{colors.surface_container_highest.dark.hex}}",
+    "keybindingLabel.bottomBorder": "{{colors.surface_container_highest.dark.hex}}",
+    "extensionButton.prominentBackground": "{{colors.primary.dark.hex}}",
+    "extensionButton.prominentForeground": "{{colors.on_primary.dark.hex}}",
+    "extensionButton.prominentHoverBackground": "{{colors.primary_fixed_dim.dark.hex}}",
+    "extensionBadge.remoteBackground": "{{colors.primary.dark.hex}}",
+    "extensionBadge.remoteForeground": "{{colors.on_primary.dark.hex}}",
+    //
+    // ---- Lists. Selection is the one place the accent is spent -------------
+    //
+    "list.activeSelectionBackground": "{{colors.primary.dark.hex}}",
+    "list.activeSelectionForeground": "{{colors.on_primary.dark.hex}}",
+    "list.activeSelectionIconForeground": "{{colors.on_primary.dark.hex}}",
+    "list.inactiveSelectionBackground": "{{colors.surface_container_high.dark.hex}}",
+    "list.inactiveSelectionForeground": "{{colors.on_surface.dark.hex}}",
+    "list.hoverBackground": "{{colors.surface_container_high.dark.hex}}",
+    "list.hoverForeground": "{{colors.on_surface.dark.hex}}",
+    "list.focusBackground": "{{colors.surface_container_highest.dark.hex}}",
+    "list.focusForeground": "{{colors.on_surface.dark.hex}}",
+    "list.focusOutline": "{{colors.primary.dark.hex}}",
+    "list.highlightForeground": "{{colors.primary.dark.hex}}",
+    "list.focusHighlightForeground": "{{colors.primary.dark.hex}}",
+    "list.dropBackground": "{{colors.primary_container.dark.hex}}55",
+    "list.errorForeground": "{{colors.error.dark.hex}}",
+    "list.warningForeground": "{{colors.tertiary.dark.hex}}",
+    "listFilterWidget.background": "{{colors.surface_container_highest.dark.hex}}",
+    "listFilterWidget.outline": "{{colors.primary.dark.hex}}",
+    "tree.indentGuidesStroke": "{{colors.surface_container_high.dark.hex}}",
+    "tree.inactiveIndentGuidesStroke": "{{colors.surface_container.dark.hex}}",
+    //
+    // Scrollbar. A scrim off the foreground, not a ladder rung -- it has to read on
+    // every surface it can pass over.
+    //
+    "scrollbar.shadow": "{{colors.shadow.dark.hex}}00",
+    "scrollbarSlider.background": "{{colors.on_surface.dark.hex}}22",
+    "scrollbarSlider.hoverBackground": "{{colors.on_surface.dark.hex}}38",
+    "scrollbarSlider.activeBackground": "{{colors.on_surface.dark.hex}}55",
+    //
+    // Diff editor
+    //
+    "diffEditor.insertedTextBackground": "{{colors.secondary.dark.hex}}20",
+    "diffEditor.removedTextBackground": "{{colors.error.dark.hex}}20",
+    "diffEditor.insertedLineBackground": "{{colors.secondary.dark.hex}}14",
+    "diffEditor.removedLineBackground": "{{colors.error.dark.hex}}14",
+    "diffEditor.border": "{{colors.surface_container_high.dark.hex}}",
+    //
+    // Git
+    //
+    "gitDecoration.modifiedResourceForeground": "{{colors.primary.dark.hex}}",
+    "gitDecoration.addedResourceForeground": "{{colors.secondary.dark.hex}}",
+    "gitDecoration.deletedResourceForeground": "{{colors.error.dark.hex}}",
+    "gitDecoration.untrackedResourceForeground": "{{colors.tertiary.dark.hex}}",
+    "gitDecoration.ignoredResourceForeground": "{{colors.outline.dark.hex}}",
+    "gitDecoration.conflictingResourceForeground": "{{colors.error.dark.hex}}",
+    //
+    // Terminal (Dank16). Its ground is the editor's, so a split terminal and the file
+    // above it are one surface.
+    //
+    "terminal.background": "{{colors.surface.dark.hex}}",
+    "terminal.foreground": "{{colors.on_surface.dark.hex}}",
+    "terminal.border": "{{colors.surface_container_high.dark.hex}}",
+    "terminalCursor.foreground": "{{colors.primary.dark.hex}}",
+    "terminal.ansiBlack": "{{dank16.color0.dark.hex}}",
+    "terminal.ansiRed": "{{dank16.color1.dark.hex}}",
+    "terminal.ansiGreen": "{{dank16.color2.dark.hex}}",
+    "terminal.ansiYellow": "{{dank16.color3.dark.hex}}",
+    "terminal.ansiBlue": "{{dank16.color4.dark.hex}}",
+    "terminal.ansiMagenta": "{{dank16.color5.dark.hex}}",
+    "terminal.ansiCyan": "{{dank16.color6.dark.hex}}",
+    "terminal.ansiWhite": "{{dank16.color7.dark.hex}}",
+    "terminal.ansiBrightBlack": "{{dank16.color8.dark.hex}}",
+    "terminal.ansiBrightRed": "{{dank16.color9.dark.hex}}",
+    "terminal.ansiBrightGreen": "{{dank16.color10.dark.hex}}",
+    "terminal.ansiBrightYellow": "{{dank16.color11.dark.hex}}",
+    "terminal.ansiBrightBlue": "{{dank16.color12.dark.hex}}",
+    "terminal.ansiBrightMagenta": "{{dank16.color13.dark.hex}}",
+    "terminal.ansiBrightCyan": "{{dank16.color14.dark.hex}}",
+    "terminal.ansiBrightWhite": "{{dank16.color15.dark.hex}}",
+    "terminal.selectionBackground": "{{colors.primary_container.dark.hex}}99"
+  },
+  //
+  // Token colors. Unchanged from the DMS mapping: the dank16 set is what makes a buffer
+  // and the terminal beside it agree about what a string is (CLAUDE.md, the nvim target).
+  //
+  "tokenColors": [
+    {
+      "scope": ["comment"],
+      "settings": {
+        "foreground": "{{dank16.color8.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["keyword"],
+      "settings": {
+        "foreground": "{{dank16.color6.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["string"],
+      "settings": {
+        "foreground": "{{dank16.color3.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["constant", "constant.language", "constant.numeric"],
+      "settings": {
+        "foreground": "{{dank16.color12.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["variable"],
+      "settings": {
+        "foreground": "{{dank16.color15.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["entity.name.function"],
+      "settings": {
+        "foreground": "{{dank16.color2.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["entity.name.class", "support.type"],
+      "settings": {
+        "foreground": "{{dank16.color12.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["invalid"],
+      "settings": {
+        "foreground": "{{colors.error.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["markup.heading"],
+      "settings": {
+        "foreground": "{{colors.primary.dark.hex}}",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "scope": ["entity.name.tag.yaml", "punctuation.definition.block.sequence.item.yaml"],
+      "settings": {
+        "foreground": "{{colors.on_surface.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["source.yaml string.unquoted", "source.yaml string.quoted"],
+      "settings": {
+        "foreground": "{{dank16.color3.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["constant.language.boolean.yaml", "constant.language.null.yaml"],
+      "settings": {
+        "foreground": "{{dank16.color12.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["punctuation.separator.key-value.mapping.yaml"],
+      "settings": {
+        "foreground": "{{colors.on_surface.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["entity.name.tag.toml", "support.type.property-name.toml"],
+      "settings": {
+        "foreground": "{{colors.on_surface.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["string.quoted.single.basic.line.toml", "string.quoted.double.basic.line.toml"],
+      "settings": {
+        "foreground": "{{dank16.color3.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["constant.language.boolean.toml", "constant.numeric.toml"],
+      "settings": {
+        "foreground": "{{dank16.color12.dark.hex}}"
+      }
+    },
+    {
+      "scope": ["meta.object-literal.key", "support.type.property-name.json"],
+      "settings": {
+        "foreground": "{{colors.on_surface.dark.hex}}"
+      }
+    }
+  ],
+  //
+  // Semantic tokens
+  //
+  "semanticTokenColors": {
+    "variable": {
+      "foreground": "{{dank16.color15.dark.hex}}"
+    },
+    "parameter": {
+      "foreground": "{{dank16.color7.dark.hex}}"
+    },
+    "property": {
+      "foreground": "{{dank16.color4.dark.hex}}"
+    },
+    "function": {
+      "foreground": "{{dank16.color2.dark.hex}}"
+    },
+    "string": {
+      "foreground": "{{dank16.color3.dark.hex}}"
+    },
+    "number": {
+      "foreground": "{{dank16.color12.dark.hex}}"
+    },
+    "keyword": {
+      "foreground": "{{dank16.color6.dark.hex}}"
+    },
+    "comment": {
+      "foreground": "{{dank16.color8.dark.hex}}"
+    }
+  }
+}

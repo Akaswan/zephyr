@@ -154,6 +154,30 @@ Singleton {
     readonly property real groundTint: root.darkTint(root.variantKeys[root.variant])
     readonly property real groundLift: root.selected.groundLift ?? 0
 
+    // `groundLift` is a guess, and it was measurably the wrong one -- it moved the whole
+    // ladder by one flat amount, and it moved it with a transform that amplifies chroma
+    // where `shade` compresses it, so applications came out navy and flat next to a shell
+    // that reads neutral and layered. So hand over the real thing instead: the four fills
+    // Widgets/Surface.qml composites, alpha and all, plus the frost dim that says what is
+    // behind the panel. bin/zephyr-theme stacks them exactly as the scene graph does and
+    // builds every application's ground out of the result. The lift stays for a bare CLI
+    // run, where there is no shell to ask.
+    //
+    // `selected`, not `effective`, for the same reason as the two above.
+    readonly property var groundFills: [root.hex(root.selected.panelTop), root.hex(root.selected.cardTop), root.hex(root.selected.wellFill), root.hex(root.selected.controlTop)]
+
+    // Negative means "this style draws no frost", which is Architectural -- its panels are
+    // all but opaque and sit on the palette's own ground rather than on blurred wallpaper.
+    readonly property real groundFrost: root.selected.frost ? (root.selected.frostDim ?? 0.12) : -1
+
+    // #aarrggbb, which is what a QML colour with an alpha stringifies to anyway -- spelled
+    // out because `toString()` drops the alpha pair on an opaque colour and the receiving
+    // end would then have to guess which of the two shapes it was handed.
+    function hex(c: color): string {
+        const pair = v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, "0");
+        return "#" + pair(c.a) + pair(c.r) + pair(c.g) + pair(c.b);
+    }
+
     // Where a solid-accent `on` state puts its label. §2.6: `on` tints, it
     // doesn't slab, and solid accent is spent in four places only -- so only
     // Vitreous ever needs the inverted text colour.

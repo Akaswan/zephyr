@@ -31,10 +31,34 @@ Item {
         source: Qt.resolvedUrl("../Assets/fonts/MaterialSymbolsRounded.ttf")
     }
 
+    FontMetrics {
+        id: fm
+        font: label.font
+    }
+
     Text {
         id: label
 
-        anchors.fill: parent
+        // Centred on the icon's own box, not on the line box.
+        //
+        // Every Material Symbol is drawn in a square centred 0.5em above the baseline
+        // (measured off the font: the 24-grid box is y 80..880 of a 960 upem, centre
+        // 480). `verticalAlignment: AlignVCenter` centres the *line* box instead --
+        // ascent 1.10em over descent 0.10em, which is not symmetric about that square
+        // -- and lands every icon in the shell about a pixel high. In a row of icons
+        // that is invisible; inside a 22px disc it is the first thing you see, which
+        // is where it was finally noticed.
+        //
+        // So place the baseline by hand: put it `size / 2` below the item's centre and
+        // the icon box lands on the centre. Deriving it from `FontMetrics` rather than
+        // from the numbers above is deliberate -- these are the metrics Qt actually
+        // laid the text out with, so whatever it thinks the ascent is cancels out.
+        x: 0
+        width: parent.width
+        y: parent.height / 2 + root.size / 2 - fm.ascent
+        height: fm.height
+        verticalAlignment: Text.AlignTop
+
         text: root.name
         color: Theme.fg
 
@@ -48,7 +72,6 @@ Item {
                 "wght": root.weight
             })
 
-        verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignHCenter
 
         // NativeRendering keeps the glyph crisp at 11-13px on a 1.75-scaled panel,

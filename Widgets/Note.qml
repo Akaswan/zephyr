@@ -13,6 +13,12 @@ Text {
 
     property bool centered: false
 
+    // An empty note is not a blank line. Notes are conditional often enough -- a note
+    // that only appears when something is misconfigured -- that a note with nothing to
+    // say has to cost no height, or culling one leaves a gap where it used to be.
+    // A call site that sets `visible` itself replaces this, so those must not go empty.
+    visible: root.text !== ""
+
     Layout.fillWidth: true
 
     color: Theme.fgDim

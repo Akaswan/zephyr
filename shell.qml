@@ -16,6 +16,7 @@ import qs.Modules.Lock
 import qs.Modules.Osd
 import qs.Modules.Session
 import qs.Modules.Settings
+import qs.Modules.Tasks
 import qs.Modules.Toast
 import qs.Modules.Wallpaper
 
@@ -45,6 +46,18 @@ ShellRoot {
         // application's theme through `rerender`, and both were silently doing nothing
         // until something else happened to build it first.
         Theming.arm();
+
+        // And again, with the one that matters most: Idle is referenced only from
+        // PowerPage and from inside a function in ShellIpc, so on a normal session the
+        // singleton was never built -- no screen-off timer, no idle lock, no idle
+        // suspend, no lid handling and no lock-before-sleep. All of SPEC §4.9 was
+        // silently absent until the Power settings page happened to be opened.
+        Idle.arm();
+
+        // And once more: PowerSource is read only from the G14 panel and the Hardware
+        // settings page, both of which are destroyed when closed -- so on a session where
+        // neither was opened, nothing would notice the barrel coming out.
+        PowerSource.arm();
     }
 
     // ---- per-output ------------------------------------------------------
@@ -88,6 +101,7 @@ ShellRoot {
     LauncherWindow {}
     PowerMenu {}
     SettingsWindow {}
+    TasksWindow {}
 
     // The lock screen owns a WlSessionLock, which the compositor keeps up even if this
     // process dies -- the property that makes a QML lock screen safe to run at all.

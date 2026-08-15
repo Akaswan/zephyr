@@ -41,6 +41,8 @@ DropPanel {
 
                 BatteryCard {}
 
+                DisplayCard {}
+
                 LightingCard {
                     Layout.fillHeight: true
                 }

@@ -18,11 +18,13 @@ import qs.Widgets
 Card {
     id: root
 
-    // The card header names whichever link is actually carrying traffic, and says
-    // whether it reaches anything -- both from Services/Net.qml, which the bar pill
-    // reads too, so the two cannot disagree.
-    icon: Net.icon
-    title: "NETWORK"
+    // The card holds Bluetooth as well as the two network links, so it is named for what
+    // they have in common rather than for one of them. The glyph is deliberately generic
+    // for the same reason: a `wifi` glyph over a card whose third tile is a headset says
+    // the card is about Wi-Fi, and the transport that is actually carrying traffic is
+    // already named by the Wi-Fi and Ethernet tiles below.
+    icon: "hub"
+    title: "CONNECTIVITY"
 
     // "" | "wifi" | "ethernet" | "bluetooth" | "vpn"
     property string open: ""
@@ -35,14 +37,44 @@ Card {
     readonly property var ethernetDevice: Net.wiredDevice
     readonly property var activeWifi: Net.activeWifi
 
-    headerContent: Text {
-        // Four states, not two. "Limited" as the catch-all read as a fault whenever
-        // NetworkManager simply had no verdict yet.
-        text: Net.status
-        color: Net.online ? Theme.fgDim : Theme.warn
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.textMeta
-    }
+    // The header summarises the whole card, not the network half of it: the internet
+    // verdict, then -- only when something is actually connected -- a Bluetooth glyph and
+    // how many devices are on it. A bare "Online" under a title that also covers
+    // Bluetooth reads as the Wi-Fi's status, which is the discrepancy this removes.
+    //
+    // Count rather than name: Bt.status already spells the single device's name on the
+    // tile below, and a header is a glance, not a second copy of it.
+    headerContent: [
+        Text {
+            // Four states, not two. "Limited" as the catch-all read as a fault whenever
+            // NetworkManager simply had no verdict yet.
+            anchors.verticalCenter: parent.verticalCenter
+            text: Net.status
+            color: Net.online ? Theme.fgDim : Theme.warn
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.textMeta
+        },
+        Dot {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: Bt.connected
+            tint: Theme.fgDim
+        },
+        MaterialIcon {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: Bt.connected
+            name: "bluetooth_connected"
+            size: 13
+            color: Theme.fgDim
+        },
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            visible: Bt.connected
+            text: Bt.connectedDevices.length
+            color: Theme.fgDim
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.textMeta
+        }
+    ]
 
     RowLayout {
         Layout.fillWidth: true

@@ -162,7 +162,6 @@ Flickable {
 
             icon: "partly_cloudy_day"
             label: "Show weather"
-            sub: "In the clock pill and the calendar panel"
             on: Settings.weatherEnabled
             filled: false
 
@@ -211,7 +210,7 @@ Flickable {
         }
 
         Note {
-            text: Weather.error ? Weather.error : (Weather.place ? "Reporting for " + Weather.place + "." : "A city, a postcode or an airport code. Leave it empty to geolocate by IP.")
+            text: Weather.error ? Weather.error : (Weather.place ? Weather.place : "City, postcode or airport code. Empty geolocates by IP.")
         }
 
         Item {
@@ -219,7 +218,7 @@ Flickable {
         }
 
         Note {
-            text: "Ordering isn't editable yet — the bar is three anchored groups rather than one list, so reordering means moving modules between groups too."
+            text: "Ordering isn't editable yet."
         }
     }
 }

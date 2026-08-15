@@ -20,6 +20,14 @@ Item {
     property Component sourceComponent: null
     property int pad: Theme.padWell
 
+    // A Well is right for nearly every expander in the shell, because nearly every one of
+    // them sits inside a Card and holds a value: a volume list, a lighting effect, a fan
+    // trace. It is wrong for the one that holds a *form*. A Field is itself a Well, and a
+    // Well on a Well is the same fill twice -- in Atmospheric that is literally the same
+    // colour, so the field's pill disappears and the placeholder floats on nothing. Such
+    // an expander asks for Card instead and gets the §6 relationship back.
+    property int role: Surface.Role.Well
+
     Layout.fillWidth: true
     Layout.preferredHeight: root.expanded ? loader.implicitHeight + root.pad * 2 : 0
 
@@ -42,7 +50,7 @@ Item {
 
     Surface {
         anchors.fill: parent
-        role: Surface.Role.Well
+        role: root.role
     }
 
     Loader {

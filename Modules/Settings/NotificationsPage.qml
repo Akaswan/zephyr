@@ -23,7 +23,6 @@ ColumnLayout {
     ListRow {
         icon: Notifs.dnd ? "notifications_paused" : "notifications_active"
         label: "Silence popups"
-        sub: "History still records everything"
         on: Notifs.dnd
         filled: false
         onClicked: Notifs.toggleDnd()
@@ -39,7 +38,6 @@ ColumnLayout {
     ListRow {
         icon: "priority_high"
         label: "Let critical through"
-        sub: "DND's job is quiet, not blind"
         on: Settings.dndAllowCritical
         filled: false
         onClicked: Settings.set("dndAllowCritical", !Settings.dndAllowCritical)
@@ -57,7 +55,6 @@ ColumnLayout {
     ListRow {
         icon: "cast"
         label: "Offer DND when a monitor connects"
-        sub: "A prompt, not an automatic switch"
         on: Settings.dndSuggestOnDock
         filled: false
         last: true
@@ -144,7 +141,7 @@ ColumnLayout {
     }
 
     Note {
-        text: "A notification that sets its own timeout wins — the sender knows more about it than a default does."
+        text: "A notification's own timeout wins."
     }
 
     // ---- per-app ----
@@ -205,7 +202,7 @@ ColumnLayout {
     Note {
         visible: Notifs.apps.length === 0
         centered: true
-        text: "Nothing has notified yet — apps appear here once they do."
+        text: "Nothing has notified yet"
     }
 
     Item {

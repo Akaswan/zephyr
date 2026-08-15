@@ -179,7 +179,7 @@ Card {
 
             Note {
                 visible: root.filtered.length > root.visibleLimit
-                text: "+" + (root.filtered.length - root.visibleLimit) + " more — filter to narrow"
+                text: "+" + (root.filtered.length - root.visibleLimit) + " more"
             }
         }
     }

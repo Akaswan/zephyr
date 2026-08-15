@@ -39,28 +39,21 @@ Singleton {
     readonly property var settings: root.isDesktop ? Settings.desktop : Settings.laptop
 
     // ---- why, not just what ---------------------------------------------
-    // SPEC §4.1 asks the bar for a signal of which mode is active *and why* --
-    // "on battery, dGPU asleep" reads differently from "on battery, dGPU awake
-    // because you're still docked to power only".
-    readonly property string reason: {
-        if (root.isDesktop)
-            return "On AC, external display";
-        if (root.onAc && !root.externalDisplay)
-            return "On AC, no external display";
-        if (!root.onAc && root.externalDisplay)
-            return "On battery, external display attached";
-        return "On battery, internal panel only";
-    }
+    // SPEC §4.1 asks the bar for a signal of which mode is active *and why*. The AC half
+    // of that answer is PowerSource's now, and it says it better -- barrel and USB-C are
+    // different answers where "on AC" was one. So what is left here is the display half,
+    // and the two are composed at the one call site that wants both.
+    readonly property string displayReason: root.externalDisplay ? "External display" : "Internal panel only"
 
+    // Read beside a dGPU glyph everywhere it is shown, so it names the state and nothing
+    // else -- no "awake, idle", no parenthetical about how it was achieved.
     readonly property string dgpuState: {
         if (G14.dgpu.present !== true)
-            return "no dGPU";
+            return "No dGPU";
         if (G14.dgpu.state !== "active")
-            return "dGPU asleep";
-        return G14.dgpu.driving_display === true ? "dGPU driving display" : "dGPU awake, idle";
+            return "Asleep";
+        return G14.dgpu.driving_display === true ? "Driving display" : "Awake";
     }
-
-    readonly property string detail: root.reason + " · " + root.dgpuState
 
     // The one dGPU state worth colouring: awake, driving nothing, on battery.
     // Awake while it drives a display is just what a laptop does.
@@ -68,10 +61,17 @@ Singleton {
 
     // ---- what happens on a transition -----------------------------------
     // SPEC §2 draws the line precisely, and it is worth restating where it is
-    // enforced: the power profile and the idle/lid policy switch automatically,
-    // because getting them wrong costs nothing but a slightly-too-fast dim.
-    // Freeing or restoring the dGPU never happens without a prompt -- that lives
-    // in GpuToggle and this service deliberately does not touch it.
+    // enforced: the idle/lid policy switches automatically, because getting it
+    // wrong costs nothing but a slightly-too-fast dim. Freeing or restoring the
+    // dGPU never happens without a prompt -- that lives in GpuToggle and this
+    // service deliberately does not touch it.
+    //
+    // The power profile used to switch here too, and no longer does. It moved to
+    // `Services/PowerSource.qml`, which splits AC into barrel and USB-C -- a
+    // distinction this axis cannot make and one that matters more to a profile
+    // than the external display does, since a 100W charger cannot hold
+    // Performance. Two axes writing one attribute is two writers fighting, so
+    // this one gave it up rather than both keeping a claim on it.
     //
     // Lighting is the third category: user-set, mode-remembered. Nothing is
     // applied for a mode until the user has set it in that mode at least once,
@@ -95,9 +95,6 @@ Singleton {
         root._applied = root.current;
 
         const s = root.settings;
-
-        if (G14.asusdAvailable && s.powerProfile)
-            G14.setProfile(s.powerProfile);
 
         // Learned state only. See above.
         if (Settings.learned[root.current] === true) {

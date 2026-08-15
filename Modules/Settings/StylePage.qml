@@ -439,7 +439,7 @@ ColumnLayout {
     }
 
     Note {
-        text: "Tweaks are saved per style — each one keeps its own set, and Reset only clears this one."
+        text: "Saved per style."
     }
 
     // Lives here rather than with the three style rows because it is not a style: it
@@ -447,7 +447,6 @@ ColumnLayout {
     ListRow {
         icon: "battery_saver"
         label: "Step down on battery"
-        sub: "Laptop Mode falls back from Atmospheric to Vitreous"
         on: Settings.degradeOnBattery
         filled: false
         onClicked: Settings.set("degradeOnBattery", !Settings.degradeOnBattery)

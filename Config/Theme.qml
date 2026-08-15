@@ -74,6 +74,18 @@ Singleton {
     readonly property int settingsWidth: 940
     readonly property int settingsHeight: 660
 
+    // Tasks is the other destination window, and it deliberately does not share
+    // Settings' geometry the way the drop-panels share each other's. Settings is a
+    // nav column beside one page; this is a table, and a table is read across --
+    // wider and slightly shorter, so the command line beside a process name has
+    // somewhere to go before it elides.
+    // Taller than Settings as well as wider, and that is the table again rather than
+    // a preference: the readouts and the action strip are fixed furniture, so every
+    // pixel the window gives up comes out of the row count -- and a process table
+    // that shows six rows is a list you scroll to use rather than one you scan.
+    readonly property int tasksWidth: 980
+    readonly property int tasksHeight: 720
+
     readonly property int launcherWidth: 620
     readonly property int launcherMaxHeight: 480
 
@@ -110,6 +122,26 @@ Singleton {
     // Each bar is lighter at its foot than at its cap, so a wall of full-height bars still
     // reads as a row of bars rather than as one filled block.
     readonly property real spectrumFootAlpha: 0.45
+
+    // The process table in the Tasks window. Column widths rather than a layout's
+    // leftover space, because a header cell and the row cells under it are in two
+    // different files -- the only thing that keeps them lined up is that both read
+    // the same number. Geometry, not style: a table that changed its column widths
+    // per visual style would stop reading as one table.
+    readonly property int taskRowHeight: 28
+    readonly property int taskIconSize: 17
+    readonly property int taskCpuColumn: 62
+    readonly property int taskMemColumn: 74
+    readonly property int taskPidColumn: 60
+
+    // The gutter the table's scroll indicator lives in, kept clear of the last
+    // column so a thumb never crosses a number.
+    readonly property int taskScrollGutter: 7
+
+    // The share-of-CPU wash behind a row. Data, not state -- so it is deliberately
+    // fainter than any `on` tint a row could be carrying at the same time, and the
+    // two stay distinguishable when the busiest process is also the selected one.
+    readonly property real taskLoadWash: 0.13
 
     // The wallpaper preview strip at the top of Settings > Theme. Here for the same
     // reason the chart geometry above is: a thumbnail's size and aspect are a

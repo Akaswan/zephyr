@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Does the vendored Material Symbols font carry a ligature for this icon name?
+
+    bin/glyph-check apps monitor usb usb_c
+    usb                          YES
+    usb_c                        no
+
+MaterialIcon renders a ligature name; a name the font lacks comes out as literal
+overflowing TEXT, with no warning from Qt and nothing in `qs log`.  That failure is
+invisible until someone looks at the panel, which is why this exists -- check the
+name here before writing it into a QML file.
+
+Pure stdlib TTF parse (no fontTools on this machine): cmap for char -> glyph id,
+then GSUB lookup type 4 (ligature substitution) for the name itself.
+"""
+import struct
+import sys
+
+
+def u16(b, o):
+    return struct.unpack_from(">H", b, o)[0]
+
+
+def u32(b, o):
+    return struct.unpack_from(">I", b, o)[0]
+
+
+def tables(data):
+    n = u16(data, 4)
+    out = {}
+    for i in range(n):
+        o = 12 + 16 * i
+        tag = data[o:o + 4].decode("latin1")
+        out[tag] = (u32(data, o + 8), u32(data, o + 12))
+    return out
+
+
+def cmap_map(data, off):
+    n = u16(data, off + 2)
+    best = None
+    for i in range(n):
+        o = off + 4 + 8 * i
+        pid, eid, sub = u16(data, o), u16(data, o + 2), u32(data, o + 4)
+        if (pid, eid) in ((3, 1), (3, 10), (0, 3), (0, 4)):
+            best = off + sub
+    if best is None:
+        raise SystemExit("no unicode cmap")
+    fmt = u16(data, best)
+    m = {}
+    if fmt == 4:
+        segx2 = u16(data, best + 6)
+        seg = segx2 // 2
+        ends = best + 14
+        starts = ends + segx2 + 2
+        deltas = starts + segx2
+        ranges = deltas + segx2
+        for i in range(seg):
+            e, s = u16(data, ends + 2 * i), u16(data, starts + 2 * i)
+            d, r = u16(data, deltas + 2 * i), u16(data, ranges + 2 * i)
+            for c in range(s, min(e, 0xFFFF) + 1):
+                if r == 0:
+                    g = (c + d) & 0xFFFF
+                else:
+                    go = ranges + 2 * i + r + 2 * (c - s)
+                    if go + 1 >= len(data):
+                        continue
+                    g = u16(data, go)
+                    if g:
+                        g = (g + d) & 0xFFFF
+                if g:
+                    m[c] = g
+    elif fmt == 12:
+        ng = u32(data, best + 12)
+        for i in range(ng):
+            o = best + 16 + 12 * i
+            s, e, gid = u32(data, o), u32(data, o + 4), u32(data, o + 8)
+            for c in range(s, e + 1):
+                m[c] = gid + (c - s)
+    else:
+        raise SystemExit(f"cmap format {fmt} unsupported")
+    return m
+
+
+def coverage(data, off):
+    fmt = u16(data, off)
+    out = {}
+    if fmt == 1:
+        for i in range(u16(data, off + 2)):
+            out[u16(data, off + 4 + 2 * i)] = i
+    else:
+        for i in range(u16(data, off + 2)):
+            o = off + 4 + 6 * i
+            s, e, si = u16(data, o), u16(data, o + 2), u16(data, o + 4)
+            for g in range(s, e + 1):
+                out[g] = si + (g - s)
+    return out
+
+
+def ligatures(data, gsub):
+    """{first_gid: [ (component_gids_after_first, lig_gid), ... ]}"""
+    lookups = gsub + u16(data, gsub + 8)
+    out = {}
+    for i in range(u16(data, lookups)):
+        lk = lookups + u16(data, lookups + 2 + 2 * i)
+        ltype = u16(data, lk)
+        subs = [lk + u16(data, lk + 6 + 2 * j) for j in range(u16(data, lk + 4))]
+        if ltype == 7:  # extension
+            real = []
+            for s in subs:
+                ltype = u16(data, s + 2)
+                real.append(s + u32(data, s + 4))
+            subs = real
+        if ltype != 4:
+            continue
+        for st in subs:
+            cov = coverage(data, st + u16(data, st + 2))
+            sets = [st + u16(data, st + 6 + 2 * k) for k in range(u16(data, st + 4))]
+            rev = {v: k for k, v in cov.items()}
+            for idx, ls in enumerate(sets):
+                first = rev.get(idx)
+                if first is None:
+                    continue
+                bucket = out.setdefault(first, [])
+                for m in range(u16(data, ls)):
+                    lg = ls + u16(data, ls + 2 + 2 * m)
+                    glyph = u16(data, lg)
+                    count = u16(data, lg + 2)
+                    comps = [u16(data, lg + 4 + 2 * c) for c in range(count - 1)]
+                    bucket.append((comps, glyph))
+    return out
+
+
+DEFAULT_FONT = "Assets/fonts/MaterialSymbolsRounded.ttf"
+
+
+def main():
+    args = sys.argv[1:]
+    # An explicit font path is optional: the vendored one is the only font the shell
+    # renders icons from, so naming it on every call is pure ceremony.
+    if args and args[0].lower().endswith((".ttf", ".otf")):
+        path, args = args[0], args[1:]
+    else:
+        path = DEFAULT_FONT
+    if not args:
+        raise SystemExit("usage: glyph-check [font.ttf] NAME [NAME...]")
+    data = open(path, "rb").read()
+    tt = tables(data)
+    cm = cmap_map(data, tt["cmap"][0])
+    ligs = ligatures(data, tt["GSUB"][0])
+
+    missing = False
+    for name in args:
+        chars = name  # the font's ligature source text
+        gids = [cm.get(ord(c)) for c in chars]
+        ok = False
+        if all(gids):
+            for comps, _ in ligs.get(gids[0], []):
+                if comps == gids[1:]:
+                    ok = True
+                    break
+        missing = missing or not ok
+        print(f"{name:28s} {'YES' if ok else 'no'}")
+
+    # Non-zero when anything is missing, so this can gate a change rather than only
+    # inform one.
+    sys.exit(1 if missing else 0)
+
+
+main()

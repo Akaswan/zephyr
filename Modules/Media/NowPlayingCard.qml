@@ -384,6 +384,6 @@ Card {
     Note {
         visible: !root.hasPlayer
         centered: true
-        text: "Nothing is playing."
+        text: "Nothing playing"
     }
 }

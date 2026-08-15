@@ -111,12 +111,14 @@ Singleton {
     // the power menu is modal over everything.
     property bool launcherOpen: false
     property bool settingsOpen: false
+    property bool tasksOpen: false
     property bool powerMenuOpen: false
     // These are intentionally separate from `screen`: drop-panels follow the
     // screen of their bar trigger, while modal keybinds should open where niri is
     // currently focused. Snapshot on open so an already-open modal does not move.
     property var launcherScreen: root.screen
     property var settingsScreen: root.screen
+    property var tasksScreen: root.screen
     property string pendingModal: ""
 
     function focusedScreen(): var {
@@ -151,6 +153,9 @@ Singleton {
         } else if (root.pendingModal === "settings") {
             root.settingsScreen = screen;
             root.settingsOpen = true;
+        } else if (root.pendingModal === "tasks") {
+            root.tasksScreen = screen;
+            root.tasksOpen = true;
         }
         root.pendingModal = "";
     }
@@ -186,11 +191,27 @@ Singleton {
 
     property string settingsPage: "style"
 
+    // The process table (Mod+M). A destination like Settings rather than a
+    // drop-panel, and on the focused output for the same reason the other two are:
+    // a task manager that opens on the monitor you are not looking at is a task
+    // manager you have to go and find while something is pegging a core.
+    function openTasks() {
+        if (!root.tasksOpen)
+            root.openOnFocusedScreen("tasks");
+    }
+
+    function toggleTasks() {
+        if (root.tasksOpen)
+            root.tasksOpen = false;
+        else
+            root.openTasks();
+    }
+
     function togglePowerMenu() {
         root.powerMenuOpen = !root.powerMenuOpen;
     }
 
     // Anything holding a full-screen input grab. Used to keep the OSD and toasts
     // from stacking on top of a modal surface.
-    readonly property bool modalOpen: root.launcherOpen || root.settingsOpen || root.powerMenuOpen
+    readonly property bool modalOpen: root.launcherOpen || root.settingsOpen || root.tasksOpen || root.powerMenuOpen
 }

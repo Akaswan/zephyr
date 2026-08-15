@@ -174,10 +174,10 @@ Card {
         centered: true
         text: {
             if (!Settings.weatherEnabled)
-                return "Weather is turned off in Settings → Bar.";
+                return "Weather is off";
             if (Weather.error)
                 return Weather.error;
-            return Weather.loading ? "Fetching…" : "No weather yet.";
+            return Weather.loading ? "Fetching…" : "No weather yet";
         }
     }
 }

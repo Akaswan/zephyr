@@ -66,7 +66,8 @@ ColumnLayout {
     }
 
     Note {
-        text: root.editing === Mode.current ? "This is the mode you're in — " + Mode.reason.toLowerCase() + "." : "Not the current mode; changes apply next time you're in it."
+        visible: root.editing !== Mode.current
+        text: "Applies next time you're in this mode."
     }
 
     // ---- timeouts ----
@@ -140,9 +141,6 @@ ColumnLayout {
                 onUserChanged: v => root.set(row.modelData.key, root.steps[Math.round(v)])
             }
 
-            Note {
-                text: row.modelData.note
-            }
         }
     }
 
@@ -180,7 +178,6 @@ ColumnLayout {
         Layout.topMargin: Theme.gapGroup
         icon: "shield_lock"
         label: "Lock before suspending"
-        sub: "A machine that suspends unlocked hands its session to whoever opens the lid"
         on: root.conf.lockBeforeSuspend !== false
         filled: false
         last: true

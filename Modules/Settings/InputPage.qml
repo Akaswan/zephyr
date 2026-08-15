@@ -134,7 +134,7 @@ Flickable {
             }
 
             Note {
-                text: "Flat disables pointer acceleration entirely. 0 speed is the hardware's own."
+                text: "Flat disables acceleration."
             }
         }
 
@@ -229,14 +229,13 @@ Flickable {
             }
 
             Note {
-                text: "How far one flick travels. Separate from pointer speed above."
+                text: "How far one flick travels."
             }
         }
 
         ListRow {
             icon: "swipe_vertical"
             label: "Natural scrolling"
-            sub: "Content follows your fingers"
             on: Settings.naturalScroll
             filled: false
             onClicked: Settings.set("naturalScroll", !Settings.naturalScroll)
@@ -270,7 +269,6 @@ Flickable {
         ListRow {
             icon: "keyboard"
             label: "Ignore while typing"
-            sub: "Pauses the pad just after a keystroke"
             on: Settings.touchpadDisableWhileTyping
             filled: false
             last: true
@@ -310,7 +308,7 @@ Flickable {
             }
 
             Note {
-                text: "Clickfinger: one finger is left, two is right, anywhere on the pad."
+                text: "Clickfinger: one finger left, two right."
             }
         }
     }

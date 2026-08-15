@@ -68,7 +68,7 @@ ColumnLayout {
                 if (dev.modelData.pairing)
                     return "Pairing…";
                 if (dev.modelData.connected)
-                    return dev.modelData.batteryAvailable ? Math.round(dev.modelData.battery * 100) + "% battery" : "Connected";
+                    return dev.modelData.batteryAvailable ? Math.round(dev.modelData.battery * 100) + "%" : "Connected";
                 return dev.modelData.paired ? "Paired" : "Available";
             }
             badgeIcon: dev.modelData.connected && dev.modelData.batteryAvailable ? "battery_full" : ""
@@ -115,7 +115,7 @@ ColumnLayout {
                 return "No Bluetooth adapter";
             if (!Bt.enabled)
                 return "Bluetooth is off";
-            return Bt.discovering ? "Scanning…" : "Nothing paired — tap Scan";
+            return Bt.discovering ? "Scanning…" : "Nothing paired";
         }
     }
 }

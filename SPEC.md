@@ -419,9 +419,22 @@ alternative today:
 - **Theming** (§4.13) — source (wallpaper/manual/pinned), algorithm variant,
   which targets get restyled.
 - **Bar** — module visibility and ordering.
-- **Keybinds** — out of scope for an *editable* UI at first pass, given the
-  size of niri's `binds` block; a read-only cheat-sheet view (which DMS also
-  had — `keybindsFloatingWindow`) is plausible scope, an editor is not.
+- **Keybinds** — editable. This was originally scoped as a read-only
+  cheat-sheet view (which DMS also had — `keybindsFloatingWindow`), on the
+  grounds that an editor would mean either re-emitting arbitrary hand-written
+  KDL or moving every bind into a generated file. Both of those are still
+  true and still unacceptable; the conclusion drawn from them was too narrow.
+  A bind is **one line**, so it is addressable as (file, line index) and
+  editable as one line — every comment, blank line and hand-tuned bit of
+  spacing in the file survives because nothing else in it is ever rewritten.
+  So the page edits `config.kdl` and whatever binds file it includes, in
+  place, and neither file becomes Zephyr's. Two rules make that safe: a bind
+  the parser does not recognise is never listed and therefore never touched,
+  and nothing is written until `niri validate` has accepted the candidate
+  line on its own in a throwaway config, so a bad edit never reaches the real
+  file at all. `Services/Binds.qml` owns this; it is the one exception to the
+  "one generated file" rule below, and it earns it by never rewriting a line
+  it did not put there.
 
 **How writing niri config actually works, without fighting the user's
 hand-edited file:** `NiriConfig.qml` today only *reads* KDL, with a parser

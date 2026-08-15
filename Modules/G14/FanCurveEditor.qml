@@ -313,8 +313,8 @@ ColumnLayout {
                 if (!G14.asusdAvailable)
                     return "asusd is not responding";
                 if (!root.curveEnabled)
-                    return "Stored, but not in effect — switch the curve on to use it.";
-                return "In effect for " + root.profileKey(root.profile) + ".";
+                    return "Stored, not in effect";
+                return "In effect for " + root.profileKey(root.profile);
             }
         }
 

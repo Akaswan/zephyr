@@ -7,6 +7,26 @@
  * into its own theme -- which is most GTK3 themes' file views, sidebars and, crucially,
  * their *dialogs*.
  *
+ * ---- the ladder ----
+ *
+ * Every fill below comes off the shell's elevation ladder in the shell's own role
+ * vocabulary, exactly as Assets/templates/gtk-colors.css and the VS Code template do:
+ *
+ *   background                 Panel    window ground, headerbar, places sidebar,
+ *                                       a dialog's action strip
+ *   surface                    Card     the file view, list and treeview content,
+ *                                       a dialog's body
+ *   surface_container          --       column headers, disabled controls
+ *   surface_container_high     Well     entries, popovers, menus, hovered rows,
+ *                                       and every hairline
+ *   surface_container_highest  Control  buttons, checks, and popover borders
+ *
+ * These used to sit on three adjacent rungs, which is why a Thunar window read as one
+ * flat colour from the shortcuts pane to the far edge of the file list. Two rules that
+ * follow from the split and are easy to undo by accident: a Panel is DARKER than the
+ * Card on it, and a button must not share a fill with the entry beside it (DESIGN.md
+ * §6 -- the control/well pair separates on fill).
+ *
  * Two things live here:
  *
  *   1. Thunar. It is the shell's file manager (Settings.fileManager), and under a
@@ -43,7 +63,7 @@
  * These are additional to the libadwaita names, not a replacement for them. Both
  * vocabularies have to be present: one theme reads each.
  */
-@define-color theme_bg_color {{colors.surface.default.hex}};
+@define-color theme_bg_color {{colors.background.default.hex}};
 @define-color theme_fg_color {{colors.on_surface.default.hex}};
 @define-color theme_base_color {{colors.surface.default.hex}};
 @define-color theme_text_color {{colors.on_surface.default.hex}};
@@ -75,12 +95,16 @@
 @define-color warning_color {{colors.tertiary.default.hex}};
 @define-color success_color {{colors.secondary.default.hex}};
 
-/* Window chrome: toolbar, path bar, sidebar and the space around file views. */
+/* Window chrome: toolbar, path bar, sidebar and the space around file views.
+ *
+ * Panel, not Card. The window's own ground is the frame the content sits IN -- the
+ * same relationship SettingsWindow.qml's nav column has to its cards -- and it is the
+ * rung the file view below steps up from. */
 window.background,
 .background,
 .thunar {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: {{colors.background.default.hex}};
 }
 
 /* `background-image: none` on every rule below that names a background-colour, and
@@ -98,7 +122,7 @@ menubar,
 .location-buttons,
 .thunar .location-buttons {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  background-color: {{colors.background.default.hex}};
   background-image: none;
   border-color: {{colors.surface_container_high.default.hex}};
   box-shadow: none;
@@ -123,7 +147,8 @@ headerbar .subtitle,
   color: {{colors.on_surface_variant.default.hex}};
 }
 
-paned > separator,
+/* `paned > separator` is deliberately absent here -- it needs `background-image: none`
+ * as well and is handled with the other hairlines below. */
 separator,
 .separator {
   background-color: {{colors.surface_container_high.default.hex}};
@@ -181,16 +206,73 @@ columnview header button,
   border-left: none;
   border-right: none;
   border-bottom: 1px solid {{colors.surface_container_high.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
   background-image: none;
   box-shadow: none;
 }
 
-/* Thunar's shortcuts/tree panes and the standard file views. */
-.sidebar,
-.shortcuts-pane,
-.thunar .sidebar,
-.thunar .shortcuts-pane,
+/* -------------------------------------------------------------------------
+ * Hairlines. Every one of these is a LIGHT literal baked into stock Adwaita.
+ *
+ * This is the trap: Adwaita's compiled CSS contains 66 occurrences of the light
+ * `#cdc7c2` and references `@borders` exactly ZERO times -- the `@define-color
+ * borders` at the top of this file is compatibility furniture that its own rules
+ * never read. Same for `#f6f5f4`. So a named-colour redefinition cannot reach any
+ * of them and each one has to be beaten as a *property* on the node that draws it.
+ * The nodes below were read off a live `GtkFileChooserDialog` widget tree, not
+ * guessed; the two that show up as bright lines in the portal's file chooser are
+ * `.sidebar` (the vertical rule beside the places list) and `#pathbarbox` /
+ * `actionbar` (the horizontal ones under the breadcrumbs and above the footer).
+ *
+ * `paned > separator` additionally needs `background-image: none` -- Adwaita paints
+ * it with `image(#cdc7c2)`, which composites over any background-color, exactly like
+ * the headerbar gradient above. */
+.sidebar:not(separator),
+placessidebar.sidebar,
+stacksidebar.sidebar list,
+.frame,
+frame > border,
+viewport.frame,
+list,
+treeview.view,
+scrollbar,
+scrollbar.top,
+scrollbar.bottom,
+scrollbar.left,
+scrollbar.right,
+treeview ~ scrollbar.vertical {
+  border-color: {{colors.surface_container_high.default.hex}};
+}
+
+filechooser #pathbarbox,
+filechooser .dialog-action-box,
+actionbar > revealer > box,
+actionbar > box {
+  border-color: {{colors.surface_container_high.default.hex}};
+}
+
+paned > separator,
+paned > separator.wide,
+separator.sidebar {
+  background-image: none;
+  background-color: {{colors.surface_container_high.default.hex}};
+}
+
+/* `scrolledwindow junction` is the little square where two scrollbars meet; Adwaita
+ * fills it #cecece and draws its hairline with a border-image gradient, so both have
+ * to go. */
+scrolledwindow junction {
+  border-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+}
+
+/* Thunar's shortcuts/tree panes and the standard file views. `list` is here because
+ * Adwaita gives it a flat `#ffffff`, which is what left the chooser's "Other
+ * Locations" pane a white slab under a dark dialog. */
+list,
+list row,
+placesview list,
 .thunar .view,
 .thunar .standard-view,
 treeview.view,
@@ -200,6 +282,56 @@ iconview.view,
   background-color: {{colors.surface.default.hex}};
 }
 
+/* The places pane is chrome, not content: it takes the Panel rung the window ground
+ * takes, so the file view beside it reads as the raised surface. Kept separate from
+ * the block above -- they used to share one rule, which is why a Thunar window was one
+ * flat colour from the shortcuts pane to the far edge of the file list. */
+.sidebar,
+.shortcuts-pane,
+.thunar .sidebar,
+.thunar .shortcuts-pane,
+placessidebar,
+placessidebar list,
+stacksidebar {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.background.default.hex}};
+}
+
+/* ...and the rows inside it have to let that through. `list row` in the block above is
+ * an element selector and a places row is one, so without this the sidebar's rows keep
+ * the view's fill and only the strip around them takes the Panel rung -- which looks
+ * exactly like the sidebar failing to theme. Transparent rather than a second copy of
+ * the colour, so the hover and selection rules below still win. */
+.sidebar list,
+.sidebar list row,
+.shortcuts-pane list row,
+placessidebar row,
+placessidebar list row,
+stacksidebar list,
+stacksidebar list row {
+  background-color: transparent;
+}
+
+/* Same problem one level down, and this is the one Thunar hits: its shortcuts pane is a
+ * GtkTreeView, so `treeview.view` in the content block above (0,1,1) outranks the
+ * `.shortcuts-pane` class (0,1,0) and the pane comes out at the file view's rung -- a
+ * Thunar window that is one colour edge to edge, which is exactly what it looked like.
+ * A descendant selector beats it back without having to know which class this version
+ * of Thunar puts on the node. */
+.sidebar treeview.view,
+.sidebar iconview.view,
+.sidebar .view,
+.shortcuts-pane treeview.view,
+.shortcuts-pane .view,
+.thunar .shortcuts-pane treeview.view,
+.thunar .sidebar treeview.view,
+placessidebar treeview.view,
+placessidebar .view,
+stacksidebar .view {
+  background-color: transparent;
+}
+
+list row:hover,
 .sidebar row:hover,
 .shortcuts-pane row:hover,
 treeview.view:hover,
@@ -208,6 +340,7 @@ iconview.view:hover,
   background-color: {{colors.surface_container_high.default.hex}};
 }
 
+list row:selected,
 .sidebar row:selected,
 .shortcuts-pane row:selected,
 treeview.view:selected,
@@ -220,18 +353,35 @@ iconview.view:selected:focus,
   background-color: {{colors.primary_container.default.hex}};
 }
 
+/* Well: holds a value, or floats above the content. */
 entry,
 spinbutton,
-combobox button,
-button,
 notebook > stack,
 popover.background,
+popover contents,
 menu,
 menuitem {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  background-color: {{colors.surface_container_high.default.hex}};
   background-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: {{colors.surface_container_highest.default.hex}};
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* Control: pressable, and the rung nearest the viewer. A button that sits at the same
+ * level as the entry beside it is the whole reason a GTK dialog reads as one slab --
+ * §6's control/well pair separates on fill, so it has to here too. */
+button,
+combobox button,
+button.flat:hover,
+headerbar button,
+.titlebar button,
+toolbar button {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface_container_highest.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_highest.default.hex}};
   text-shadow: none;
   box-shadow: none;
 }
@@ -253,7 +403,7 @@ combobox button:disabled,
 entry:disabled,
 spinbutton:disabled {
   color: {{colors.outline.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: {{colors.surface_container.default.hex}};
   background-image: none;
   border-color: {{colors.surface_container_high.default.hex}};
 }
@@ -296,7 +446,7 @@ window.messagedialog,
 dialog > box,
 messagedialog > box {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  background-color: {{colors.surface.default.hex}};
 }
 
 dialog decoration,
@@ -313,13 +463,42 @@ messagedialog .dialog-action-box,
 messagedialog .dialog-action-area,
 dialog .dialog-action-box,
 dialog .dialog-action-area {
-  background-color: {{colors.surface.default.hex}};
+  background-color: {{colors.background.default.hex}};
   border-top: 1px solid {{colors.surface_container_high.default.hex}};
 }
 
 messagedialog button,
 dialog button {
   border-radius: {{radius}}px;
+}
+
+/* ...but NOT the file chooser's breadcrumbs. `widget.linked.path-bar` is a *linked*
+ * strip -- Adwaita drops the inner borders and rounds only the two outer ends, so the
+ * segments are meant to abut. The `dialog button` radius above reaches them as well
+ * and rounds all four corners of every segment, which turns the breadcrumb into a row
+ * of pills with a lens-shaped notch wherever two of them meet. Square the middles,
+ * keep the caps, and the strip reads as one path again. */
+.path-bar button,
+filechooser .path-bar button,
+.path-bar.linked > button,
+filechooser .path-bar.linked > button {
+  border-radius: 0;
+}
+
+.path-bar.linked > button:dir(ltr):first-child,
+.path-bar.linked > button:dir(rtl):last-child,
+filechooser .path-bar.linked > button:dir(ltr):first-child,
+filechooser .path-bar.linked > button:dir(rtl):last-child {
+  border-top-left-radius: {{radius}}px;
+  border-bottom-left-radius: {{radius}}px;
+}
+
+.path-bar.linked > button:dir(ltr):last-child,
+.path-bar.linked > button:dir(rtl):first-child,
+filechooser .path-bar.linked > button:dir(ltr):last-child,
+filechooser .path-bar.linked > button:dir(rtl):first-child {
+  border-top-right-radius: {{radius}}px;
+  border-bottom-right-radius: {{radius}}px;
 }
 
 /* The affirmative button in a dialog carries the accent, and a destructive one the
@@ -372,13 +551,13 @@ menu,
 .menu,
 .context-menu {
   border-radius: {{radius}}px;
-  border: 1px solid {{colors.surface_container_high.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  border: 1px solid {{colors.surface_container_highest.default.hex}};
+  background-color: {{colors.surface_container_high.default.hex}};
 }
 
 popover > arrow {
-  background-color: {{colors.surface_container.default.hex}};
-  border-color: {{colors.surface_container_high.default.hex}};
+  background-color: {{colors.surface_container_high.default.hex}};
+  border-color: {{colors.surface_container_highest.default.hex}};
 }
 
 /* Tooltips. Small, and the one GTK node that is dark-on-dark by default under a
@@ -402,6 +581,18 @@ progressbar trough,
 levelbar block.empty {
   background-color: {{colors.surface_container_high.default.hex}};
   background-image: none;
+}
+
+/* An *unchecked* check/radio is stock Adwaita's `#ffffff` with a gradient on top, which
+ * is a white chip on a dark footer -- the file chooser's "Open files read-only" box is
+ * where it shows. It needs the empty state named as well as the ticked one. */
+check,
+radio {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface_container_highest.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+  box-shadow: none;
 }
 
 /* `background-image: none` is safe on a check: Adwaita draws the tick itself through

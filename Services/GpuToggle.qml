@@ -103,7 +103,7 @@ Singleton {
             Toasts.prompt({
                 icon: "developer_board_off",
                 title: "Free the dGPU?",
-                body: "Nothing needs it and you're on battery. This restarts the session.",
+                body: "Nothing needs it. Restarts the session.",
                 tag: "gpu",
                 actions: [
                     {
@@ -121,7 +121,7 @@ Singleton {
         Toasts.prompt({
             icon: "developer_board",
             title: "Restore the dGPU?",
-            body: "A display is attached to it. This restarts the session.",
+            body: "A display needs it. Restarts the session.",
             tag: "gpu",
             actions: [
                 {
@@ -166,6 +166,8 @@ Singleton {
     }
 
     // Names the broken setup rather than dropping the state line, matching how the
-    // Settings sidebar reports a missing include instead of failing silently.
-    readonly property string status: !root.wired ? Mode.dgpuState + " · niri include missing" : root.ignoring ? "Freed (hidden from niri)" : Mode.dgpuState
+    // Settings sidebar reports a missing include instead of failing silently. "Freed" is
+    // the whole of what a freed dGPU needs to say -- how it is hidden is not the reader's
+    // problem, and the chip beside this already offers to put it back.
+    readonly property string status: !root.wired ? Mode.dgpuState + " · no niri include" : root.ignoring ? "Freed" : Mode.dgpuState
 }

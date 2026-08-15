@@ -99,6 +99,37 @@ PanelWindow {
         readonly property int enterMs: Math.min(220, Style.t.animEnter)
         readonly property int exitMs: Math.min(220, Style.t.animExit)
 
+        // The pointer only owns the selection once it has actually moved. Opening the launcher
+        // or changing the result list leaves the cursor sitting wherever it happened to be, and
+        // Qt delivers a hover to whichever row lands under it -- which stole the selection from
+        // the first result before a single key had been pressed. Disarming makes the next hover
+        // event a baseline sample rather than a selection.
+        property bool pointerArmed: false
+        property point pointerSeen: Qt.point(-1, -1)
+
+        function disarmPointer(): void {
+            shell.pointerArmed = false;
+            shell.pointerSeen = Qt.point(-1, -1);
+        }
+
+        function pointerTouched(pos: point, index: int): void {
+            console.log("PT", index, pos.x, pos.y, shell.pointerArmed, shell.pointerSeen.x, shell.pointerSeen.y);
+            if (!shell.pointerArmed) {
+                // First sample after a disarm is only a reference point.
+                if (shell.pointerSeen.x < 0) {
+                    shell.pointerSeen = pos;
+                    return;
+                }
+                // A pixel of slop: a scene-graph reshuffle can round the re-delivered position
+                // differently without the mouse having gone anywhere.
+                if (Math.abs(pos.x - shell.pointerSeen.x) < 2 && Math.abs(pos.y - shell.pointerSeen.y) < 2)
+                    return;
+                shell.pointerArmed = true;
+            }
+            shell.pointerSeen = pos;
+            Launcher.selected = index;
+        }
+
         Behavior on opacity {
             NumberAnimation {
                 duration: win.shouldShow ? shell.enterMs : shell.exitMs
@@ -144,7 +175,7 @@ PanelWindow {
                 id: query
 
                 icon: "search"
-                placeholder: "Search apps, do sums, find a clipping"
+                placeholder: "Search apps, files, clipboard"
 
                 onEdited: text => Launcher.query = text
                 onAccepted: Launcher.activate(Launcher.selected)
@@ -168,7 +199,18 @@ PanelWindow {
                     if (Panels.launcherOpen) {
                         query.text = "";
                         query.input.forceActiveFocus();
+                        shell.disarmPointer();
                     }
+                }
+            }
+
+            // Typing, and the file search arriving a moment later, both reorder the list under a
+            // cursor that has not moved. Either one would otherwise hand the selection to
+            // whatever row slid beneath it.
+            Connections {
+                target: Launcher
+                function onResultsChanged() {
+                    shell.disarmPointer();
                 }
             }
 
@@ -186,9 +228,10 @@ PanelWindow {
                         result: modelData
                         selected: index === Launcher.selected
                         last: index === Launcher.results.length - 1
+                        pointerActive: shell.pointerArmed
 
                         onClicked: Launcher.activate(index)
-                        onHovered: Launcher.selected = index
+                        onPointed: pos => shell.pointerTouched(pos, index)
                     }
                 }
             }

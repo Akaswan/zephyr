@@ -258,7 +258,7 @@ PanelWindow {
 
                         Note {
                             Layout.fillWidth: true
-                            text: Greeter.selectedSession ? "Session · " + Greeter.selectedSession.name : "No session found"
+                            text: Greeter.selectedSession ? Greeter.selectedSession.name : "No session"
                         }
 
                         IconButton {

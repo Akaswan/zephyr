@@ -218,7 +218,7 @@ Card {
             Note {
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
-                text: "The first swatch is the current theme accent. Colour applies to effects that use one."
+                text: "First swatch is the theme accent."
             }
         }
     }
@@ -229,7 +229,7 @@ Card {
         visible: root.slash !== null
         icon: "animation"
         label: "Slash ledbar"
-        value: root.slashOn ? Math.round(((root.slash?.brightness ?? 0) / 255) * 100) + "% brightness" : "Off"
+        value: root.slashOn ? Math.round(((root.slash?.brightness ?? 0) / 255) * 100) + "%" : "Off"
         on: root.slashOn
         expandable: true
         expanded: root.slashExpanded
@@ -278,16 +278,12 @@ Card {
                 onUserChanged: v => G14.setSlashBrightness(v)
             }
 
-            Note {
-                visible: !root.slashOn
-                text: "Switch it on to set the brightness."
-            }
         }
     }
 
     Note {
         visible: root.kb === null && root.slash === null
         centered: true
-        text: G14.asusdAvailable ? "No controllable lighting on this machine" : "asusd is not responding"
+        text: G14.asusdAvailable ? "No controllable lighting" : "asusd is not responding"
     }
 }

@@ -18,9 +18,17 @@ Item {
     required property var result
     property bool selected: false
     property bool last: false
+    // False until the pointer has moved (see LauncherWindow's pointerArmed). A row under a
+    // cursor that has not moved must not light up either: the highlight is what Enter looks
+    // like it will act on, so an unearned hover is the same bug as an unearned selection.
+    property bool pointerActive: true
 
     signal clicked
-    signal hovered
+    // Scene-space pointer position, not a bare "hovered" -- the list moves under a stationary
+    // cursor every time the results change, and Qt re-delivers hover to whatever ends up under
+    // it. The caller compares the position against the last one it saw so that only a real
+    // movement takes the selection away from the keyboard.
+    signal pointed(var pos)
 
     Layout.fillWidth: true
     implicitHeight: 42
@@ -36,7 +44,7 @@ Item {
         // selection is what Enter acts on, so a separate hover highlight would show two
         // candidates and make it ambiguous which one Enter takes.
         on: root.selected
-        hovered: ma.containsMouse
+        hovered: ma.containsMouse && root.pointerActive
     }
 
     RowLayout {
@@ -133,7 +141,8 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
-        onEntered: root.hovered()
+        onEntered: root.pointed(ma.mapToItem(null, ma.mouseX, ma.mouseY))
+        onPositionChanged: root.pointed(ma.mapToItem(null, ma.mouseX, ma.mouseY))
         onClicked: root.clicked()
     }
 }

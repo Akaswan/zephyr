@@ -158,10 +158,91 @@ Singleton {
         }
     }
 
+    // ---- system sleep ----------------------------------------------------
+    // The lid poll above never gets a turn on a suspend: logind's default
+    // `HandleLidSwitch=suspend` acts on the input event itself, so the journal
+    // reads "Lid closed. Suspending..." in the same second and the machine is
+    // down long before the two-second poll comes round. It then resumes with the
+    // lid already open, so `lidClosed` never flips and `onLidClosed()` never
+    // runs. Nothing was wrong with the poll; it was simply always second.
+    //
+    // So lock-before-sleep hangs off logind's own PrepareForSleep signal, which
+    // fires for every route into suspend -- the lid, the idle timer, the power
+    // menu, `systemctl suspend` from a terminal -- rather than off any one of
+    // them. Quickshell binds no general D-Bus API, hence `gdbus monitor`;
+    // `stdbuf -oL` because glib block-buffers stdout when it is a pipe, and a
+    // signal sitting in a 4KB buffer arrives after the resume it was about.
+    Process {
+        id: sleepWatch
+        running: true
+        command: ["stdbuf", "-oL", "gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"]
+        stdout: SplitParser {
+            onRead: line => {
+                if (String(line).indexOf("PrepareForSleep") < 0)
+                    return;
+                if (String(line).indexOf("true") >= 0)
+                    root.onPrepareForSleep();
+                else
+                    root.onResumed();
+            }
+        }
+    }
+
+    // PrepareForSleep(true) is a notification, not a question: without a *delay*
+    // inhibitor already held, logind sends it and suspends immediately, and the
+    // lock surface has no frame in which to map -- which is the whole difference
+    // between resuming locked and resuming to a photograph of your desktop with
+    // a lock screen fading in over it. The inhibitor has to be held before the
+    // signal arrives, so it is taken at startup and re-taken on every resume.
+    // logind's InhibitDelayMaxSec (5s) is the ceiling; we use a fraction of it.
+    Process {
+        id: sleepInhibitor
+        running: true
+        command: ["systemd-inhibit", "--what=sleep", "--who=Zephyr", "--why=Lock before sleep", "--mode=delay", "sleep", "infinity"]
+    }
+
+    function onPrepareForSleep() {
+        if (root.conf.lockBeforeSuspend === false) {
+            sleepInhibitor.running = false;
+            return;
+        }
+        Lock.lock();
+        releaseSleep.restart();
+    }
+
+    // Dropping the inhibitor is what lets the suspend proceed, so this timer is
+    // the sleep itself and must not be made conditional on anything.
+    Timer {
+        id: releaseSleep
+        interval: 500
+        onTriggered: sleepInhibitor.running = false
+    }
+
+    function onResumed() {
+        // Re-arm for the next sleep, and re-read the lid: the poll's cached state
+        // is from before the suspend and may describe a lid that has since been
+        // opened and shut again.
+        sleepInhibitor.running = true;
+        if (!lidProc.running)
+            lidProc.running = true;
+        root.powerOnMonitors();
+
+        // Backstop. If the pre-sleep lock did not take -- PAM busy, the signal
+        // lost, the shell restarted across the suspend -- the machine still must
+        // not come back unlocked. Costs nothing when it already is.
+        if (root.conf.lockBeforeSuspend !== false)
+            Lock.lock();
+    }
+
     // ---- manual ----------------------------------------------------------
     // Settings exposes a "sleep displays now" action alongside the timeout, since
     // that is the thing you actually want at the end of an evening.
     function sleepDisplaysNow() {
         root.powerOffMonitors();
     }
+
+    // Built from shell.qml. Everything in this file is a standing watch, and a
+    // Quickshell singleton nobody reads is never built -- see the same call for
+    // Theming there.
+    function arm() {}
 }

@@ -305,6 +305,6 @@ ColumnLayout {
         Layout.bottomMargin: 2
         centered: true
         visible: !Net.wifiEnabled || root.displayed.length === 0
-        text: !Net.wifiEnabled ? "Wi-Fi is off" : (Net.scanning ? "Scanning…" : "No networks found — tap Scan")
+        text: !Net.wifiEnabled ? "Wi-Fi is off" : (Net.scanning ? "Scanning…" : "No networks")
     }
 }

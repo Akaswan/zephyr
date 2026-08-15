@@ -132,19 +132,16 @@ Flickable {
                 {
                     id: "wallpaper",
                     label: "From the wallpaper",
-                    sub: "Regenerated whenever the wallpaper changes",
                     icon: "image"
                 },
                 {
                     id: "manual",
                     label: "One accent, fixed",
-                    sub: "For when the generated palette gets it wrong",
                     icon: "colorize"
                 },
                 {
                     id: "pinned",
                     label: "Pinned",
-                    sub: "Keep exactly what's on screen now — the wallpaper can still cycle",
                     icon: "push_pin"
                 }
             ]
@@ -155,7 +152,6 @@ Flickable {
 
                 icon: modelData.icon
                 label: modelData.label
-                sub: modelData.sub
                 on: Settings.themeSource === modelData.id
                 last: index === 2
                 onClicked: Theming.setSource(modelData.id)
@@ -279,10 +275,10 @@ Flickable {
             Note {
                 text: {
                     if (Settings.wallpaper === "")
-                        return "Set a wallpaper above and each algorithm will show what it makes of it.";
+                        return "Set a wallpaper above to preview these.";
                     if (Theming.previewKey !== Theming.wantedPreviewKey)
-                        return "Sampling the wallpaper…";
-                    return "Vivid takes the most saturated cluster, merged averages neighbouring hues first, and the warm and cool pairs rotate the result toward one end of the spectrum.";
+                        return "Sampling…";
+                    return "";
                 }
             }
         }
@@ -345,12 +341,12 @@ Flickable {
             Note {
                 text: {
                     if (Settings.wallpaper === "")
-                        return "Set a wallpaper above to choose which of its colours leads.";
+                        return "Set a wallpaper above.";
                     if (Theming.candidateKey !== Theming.wantedCandidateKey)
-                        return "Reading the wallpaper's colours…";
+                        return "Reading colours…";
                     if (Theming.candidates.length <= 1)
-                        return "This wallpaper only has one colour worth leading with.";
-                    return "The first is the algorithm's own pick. Choosing another is remembered for this wallpaper and comes back with it.";
+                        return "Only one colour worth leading with.";
+                    return "First is the algorithm's own pick.";
                 }
             }
         }
@@ -388,7 +384,7 @@ Flickable {
             }
 
             Note {
-                text: "The rest of the palette is derived from this the same way it is from a wallpaper, so the two sources produce the same kind of shell."
+                text: "The rest of the palette is derived from this."
             }
         }
 
@@ -396,7 +392,7 @@ Flickable {
         Note {
             Layout.topMargin: Theme.gapGroup
             visible: Settings.themeSource === "pinned"
-            text: "Frozen at the palette below. Changing the wallpaper will not recolour anything until the source is changed back."
+            text: "Frozen — the wallpaper no longer recolours anything."
         }
 
         // ---- 2e. what came out of it -------------------------------------
@@ -498,10 +494,6 @@ Flickable {
             onSelected: value => Appearance.setDark(value)
         }
 
-        Note {
-            text: "Switching re-renders from the palette already generated — both halves are in it, so this does not re-read the wallpaper."
-        }
-
         // ---- 4. and who else gets it ---------------------------------------
         GroupLabel {
             Layout.topMargin: Theme.gapGroup
@@ -548,8 +540,12 @@ Flickable {
             spacing: Theme.gapTight
 
             Note {
+                Layout.fillWidth: false
+                text: Theming.busy ? "Working…" : (Colors.generated ? "" : "No palette yet — using the fallback.")
+            }
+
+            Item {
                 Layout.fillWidth: true
-                text: Theming.busy ? "Working…" : (Colors.generated ? "Palette generated." : "No palette yet — using the built-in fallback.")
             }
 
             Chip {

@@ -51,7 +51,7 @@ ColumnLayout {
         visible: Vpn.up && Vpn.exitNodeName !== ""
         icon: "vpn_lock"
         label: "Exit node"
-        sub: "All traffic via " + Vpn.exitNodeName
+        sub: Vpn.exitNodeName
         interactive: false
         on: true
         last: true
@@ -60,11 +60,11 @@ ColumnLayout {
     Note {
         visible: !Vpn.up
         centered: true
-        text: Vpn.available ? "Tailscale is " + Vpn.status.toLowerCase() : "tailscale is not installed"
+        text: Vpn.available ? Vpn.status : "tailscale is not installed"
     }
 
     Note {
         visible: Vpn.up && Vpn.exitNodeName === ""
-        text: "No exit node — traffic goes out normally."
+        text: "No exit node"
     }
 }

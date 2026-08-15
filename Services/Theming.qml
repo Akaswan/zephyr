@@ -121,6 +121,9 @@ Singleton {
                 root.busy = false;
                 return;
             }
+            // `--image` is already in groundArgs; repeated here because this branch is
+            // what makes it *required* rather than merely useful, and argparse keeps the
+            // last of a repeated option -- both are the same path.
             args.push("--image", image, "--algo", Settings.themeAlgo);
             // Absent means "the algorithm decides", which is the helper's own default
             // and the path that has to stay untouched.
@@ -162,7 +165,10 @@ Singleton {
     // carries them across. They go to `render`/`apply` and never to `palette`, so the
     // file on disk -- which Services/Colors.qml watches and the shell then tints itself
     // -- stays the untinted palette it has always been.
-    readonly property var groundArgs: ["--dark-tint", String(Style.groundTint), "--dark-lift", String(Style.groundLift)]
+    // `--image` is here for `render` as well as `apply`, and not only because a template
+    // asks for the path: the frost the applications are being matched against is made of
+    // that image, so the helper has to be able to read it on a plain re-render too.
+    readonly property var groundArgs: ["--dark-tint", String(Style.groundTint), "--dark-lift", String(Style.groundLift), "--ground-fills", Style.groundFills.join(","), "--ground-frost", String(Style.groundFrost)].concat(Settings.wallpaper ? ["--image", Settings.wallpaper] : [])
 
     // Moving the tint slider is a desktop-wide event, not a shell-only one. Debounced
     // because it is a slider: a drag emits a change per frame and each one is a Python

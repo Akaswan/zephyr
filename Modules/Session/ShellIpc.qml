@@ -91,6 +91,12 @@ Item {
             Panels.openSettings(page);
         }
 
+        // A toggle, like `settings`, `hub` and `launcher`: this is what Mod+M is bound to,
+        // and a key that opens a window has to be able to put it away.
+        function tasks(): void {
+            Panels.toggleTasks();
+        }
+
         function power(): void {
             Panels.togglePowerMenu();
         }

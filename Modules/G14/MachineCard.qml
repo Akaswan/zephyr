@@ -7,10 +7,14 @@ import qs.Widgets
 // Which machine this is, what it is doing right now, and the one control you come to this
 // panel for: the platform profile.
 //
-// The profile row carries a "remembered for this mode" note, which is SPEC §2's third
-// category made visible. Automatic-per-mode is fine for a power profile because it is cheap
-// to reverse -- but automation you cannot see is automation you cannot trust, so the panel
-// says which mode it just learned the value for rather than silently applying it.
+// The profile row carries a "remembered for this power source" note, which is SPEC §2's
+// third category made visible. Automatic-per-source is fine for a power profile because it
+// is cheap to reverse -- but automation you cannot see is automation you cannot trust, so
+// the panel says which state it just learned the value for rather than silently applying it.
+//
+// The axis is the power source (barrel / USB-C / battery), not Laptop/Desktop: what a
+// profile can sustain is a question about the charger, and the barrel and a 100W USB-C
+// brick are the same thing to Mode. See Services/PowerSource.qml.
 Card {
     id: root
 
@@ -97,9 +101,36 @@ Card {
                     color: Theme.fgDim
                 }
 
+                // The power source rather than Mode.reason's "on AC" half, which said less:
+                // this is the thing the profile below is chosen against, and it is the only
+                // place in the shell that distinguishes the two ways of being on AC.
+                MaterialIcon {
+                    Layout.alignment: Qt.AlignVCenter
+                    name: PowerSource.icon
+                    size: 11
+                    filled: !PowerSource.onBattery
+                    color: Theme.fgDim
+                }
+
                 Text {
                     Layout.alignment: Qt.AlignVCenter
-                    text: Mode.reason
+                    text: PowerSource.label
+                    color: Theme.fgDim
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.textMeta
+                }
+
+                Rectangle {
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: 3
+                    Layout.preferredHeight: 3
+                    radius: 1.5
+                    color: Theme.fgDim
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: Mode.displayReason
                     color: Theme.fgDim
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.textMeta
@@ -179,8 +210,11 @@ Card {
             onSelected: value => {
                 const name = value.charAt(0).toUpperCase() + value.slice(1);
                 G14.setProfile(name);
-                // Setting it by hand is the moment it becomes this mode's remembered value.
-                Mode.remember("powerProfile", name);
+                // Setting it by hand is the moment it becomes this power source's
+                // remembered value. PowerSource would capture it from the poll anyway --
+                // this is what makes it stick when the change lands inside the settling
+                // window just after plugging in, which is exactly when it is most likely.
+                PowerSource.remember("powerProfile", name);
             }
         }
     }

@@ -42,6 +42,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -722,11 +723,164 @@ def apply_dark_tint(palette: dict, tint: float, lift: float) -> None:
         black["dark"] = _relight(black["dark"], level(black["dark"]))
 
 
-def palette_for_targets(palette: dict, tint: float, lift: float) -> dict:
-    """The palette the templates see: repaired, tinted, and not the one on disk."""
+# ---------------------------------------------------------------------------
+# The ground ladder: the colours the shell is actually made of.
+#
+# `apply_dark_tint` above is the guess this replaces, and it was wrong in two measurable
+# ways that together are the whole of "VS Code doesn't look like the settings window".
+#
+# 1. It relit each role, and `_relight` scales channels, so it *preserves* a colour's
+#    ratio -- which means brightening amplifies its chroma. The shell does the opposite:
+#    Config/Style.qml's `shade` steps toward white, which compresses chroma in
+#    proportion to the step. Measured on this machine, dark, tint 0.62: the palette's
+#    `background` relit for VS Code came out (43,43,56), B-R = 13 -- a navy slab -- where
+#    the shell's own card composites to (39,39,45), B-R = 6, a neutral steel. Same
+#    brightness, visibly different colour, and the colour is what got reported.
+#
+# 2. The lift was a per-style constant standing in for "how far a translucent surface
+#    sits above its ground", so the whole ladder moved by one flat amount and arrived
+#    compressed: VS Code's chrome spanned 5 levels of brightness where the shell's
+#    panel/card/well/control ladder spans 20.
+#
+# So stop approximating. The shell hands over the four fills Widgets/Surface.qml
+# composites (`--ground-fills`, alpha included) and the frost dim (`--ground-frost`),
+# and this rebuilds the exact stack the eye is looking at:
+#
+#     panel = panelFill  over frost
+#     card  = cardFill   over panel
+#     well  = wellFill   over card       control = controlFill over card
+#
+# The frost is the wallpaper's mean, desaturated and dimmed the way
+# Widgets/Frost.qml's MultiEffect does. The blur does not move a mean, so a mean is an
+# honest stand-in for it -- and a *global* mean is the only stationary answer, because
+# a panel frosts whatever wallpaper it happens to be over while an application window
+# does not move. That is also the one thing this cannot match exactly: drag the
+# settings window onto a bright patch and it will read lighter than any opaque app.
+#
+# The palette's ground roles are then laid onto that ladder by their own position in
+# it, so a role that was the darkest rung stays the darkest rung. Nothing is invented:
+# every ground colour an application receives is a colour the shell paints.
+
+
+def _over(fill: str, under: str) -> str:
+    """Alpha-composite `fill` (#aarrggbb, as QML writes a colour) over an opaque colour."""
+    h = str(fill).lstrip("#")
+    if len(h) == 8:
+        alpha = int(h[0:2], 16) / 255.0
+        rgb = [int(h[i:i + 2], 16) for i in (2, 4, 6)]
+    else:
+        rgb = (_rgb(fill) or ([0, 0, 0], ""))[0]
+        alpha = 1.0
+    base = (_rgb(under) or ([0, 0, 0], ""))[0]
+    return _hex([f * alpha + b * (1 - alpha) for f, b in zip(rgb, base)])
+
+
+def frost_ground(image: str, dim: float) -> str | None:
+    """What the shell's frost lets through, averaged over the whole wallpaper.
+
+    Widgets/Frost.qml blurs the wallpaper, desaturates it by 0.3 and darkens it by the
+    style's `frostDim`. Reproduced here on the image's mean pixel; ImageMagick is
+    already this file's image dependency (see palette_from_image).
+    """
+    if not image or shutil.which("magick") is None:
+        return None
+    path = Path(image).expanduser()
+    if not path.exists():
+        return None
+    try:
+        out = subprocess.run(
+            ["magick", str(path), "-resize", "1x1!", "-format", "%[fx:255*r],%[fx:255*g],%[fx:255*b]", "info:"],
+            capture_output=True, text=True, timeout=20, check=True,
+        ).stdout.strip()
+        rgb = [float(v) for v in out.split(",")]
+    except (subprocess.SubprocessError, ValueError, OSError):
+        return None
+    # MultiEffect's saturation is a mix toward luminance; its negative brightness is a
+    # straight multiply. Both match Frost.qml's `saturation: -0.3` / `brightness: -dim`.
+    lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    scale = 1.0 - max(0.0, min(1.0, dim))
+    return _hex([(lum + (c - lum) * 0.7) * scale for c in rgb])
+
+
+def ground_rungs(fills: list[str], behind: str) -> list[str]:
+    """panel, card, well, control -- composited the way Widgets/Surface.qml stacks them.
+
+    A well and a control both sit *in* a card, not on each other; the order here is the
+    scene graph's, not a linear ramp, and the four come out in ascending brightness
+    because that is the ordering every style is built on (CLAUDE.md, "Atmospheric
+    surface separation").
+    """
+    panel = _over(fills[0], behind)
+    card = _over(fills[1], panel)
+    return [panel, card, _over(fills[2], card), _over(fills[3], card)]
+
+
+def _rung_at(rungs: list[str], t: float) -> str:
+    """The ladder read as a continuous ramp, so a palette with more rungs than four fits."""
+    t = max(0.0, min(1.0, t)) * (len(rungs) - 1)
+    i = min(int(t), len(rungs) - 2)
+    return _mix(rungs[i], rungs[i + 1], t - i) or rungs[i]
+
+
+def apply_ground_ladder(palette: dict, rungs: list[str]) -> None:
+    """Rebuild the dark palette's grounds out of the shell's own composited surfaces."""
+    colors = palette.get("colors", {}).get("dark", {})
+    present = [r for r in GROUND_LADDER if colors.get(r)]
+    if not present:
+        return
+    means = {r: _mean(colors[r]) for r in present}
+    lo, hi = min(means.values()), max(means.values())
+    span = hi - lo
+
+    def at(value: str) -> str:
+        return _rung_at(rungs, 0.0 if span <= 0 else (_mean(value) - lo) / span)
+
+    # The containers are read against the ladder *before* it is rewritten, so they move
+    # with it by the same proportion. They keep their own hue -- an accent container is
+    # read against its text, not against the ramp -- so they are relit rather than
+    # replaced, which is the one place `_relight`'s ratio-preserving lift is right.
+    base = colors.get("surface_container") or colors.get("surface") or colors.get("background")
+    factor = (_mean(ground_card(rungs)) / _mean(base)) if base and _mean(base) else 1.0
+
+    for role in present:
+        colors[role] = at(colors[role])
+
+    for role in GROUND_TINTED:
+        if colors.get(role):
+            colors[role] = _relight(colors[role], _mean(colors[role]) * factor)
+
+    # The ANSI black a terminal draws on: it sits on the ladder like any other ground,
+    # or a tinted terminal grows a light bar wherever colour 0 is used.
+    black = palette.get("dank16", {}).get("color0", {})
+    if black.get("dark"):
+        black["dark"] = at(black["dark"])
+
+
+def ground_card(rungs: list[str]) -> str:
+    """The rung an opaque application window stands in for: a card, not the ground."""
+    return rungs[1] if len(rungs) > 1 else rungs[0]
+
+
+def palette_for_targets(palette: dict, tint: float, lift: float,
+                        fills: list[str] | None = None, frost: float = -1.0,
+                        image: str = "") -> dict:
+    """The palette the templates see: repaired, grounded, and not the one on disk."""
     out = json.loads(json.dumps(palette))
     for mode_colors in out.get("colors", {}).values():
         derive_missing_roles(mode_colors)
+
+    # `--ground-fills` is what the shell sends; the tint/lift path below it stays for a
+    # bare CLI run, where there is no shell to ask and a guess is better than nothing.
+    if fills and len(fills) >= 4 and out.get("colors", {}).get("dark"):
+        dark = out["colors"]["dark"]
+        behind = frost_ground(image, frost) if frost >= 0 else None
+        if behind is None:
+            # No frost (Architectural) or no readable wallpaper: a near-opaque panel is
+            # sitting on the palette's own ground, which is the honest fallback.
+            behind = _shade(dark.get("background") or dark.get("surface") or "#000000", -max(0.0, min(1.0, tint)))
+        apply_ground_ladder(out, ground_rungs(fills, behind))
+        return out
+
     apply_dark_tint(out, tint, lift)
     return out
 
@@ -982,6 +1136,11 @@ def main() -> None:
                    help="pull the dark palette's grounds toward black, 0..1 (Style.darkTint)")
     ap.add_argument("--dark-lift", type=float, default=0.0,
                    help="raise them back by this much, 0..1, to account for the shell's translucency")
+    ap.add_argument("--ground-fills", default="",
+                   help="the shell's panel,card,well,control fills as #aarrggbb -- see apply_ground_ladder. "
+                        "Supersedes --dark-lift, which is the guess it replaces")
+    ap.add_argument("--ground-frost", type=float, default=-1.0,
+                   help="the style's frostDim, or negative when the style draws no frost")
     args = ap.parse_args()
 
     if args.command == "targets":
@@ -1024,7 +1183,9 @@ def main() -> None:
         # Repaired and tinted here, after the palette has already been written to disk:
         # what the shell reads and what the applications read are the same colours put
         # through two different amounts of the same transform, not two palettes.
-        for_targets = palette_for_targets(palette, args.dark_tint, args.dark_lift)
+        fills = [f for f in args.ground_fills.split(",") if f]
+        for_targets = palette_for_targets(palette, args.dark_tint, args.dark_lift,
+                                          fills, args.ground_frost, args.image or "")
         written = render_targets(for_targets, args.mode, targets, args.image or "", args.radius)
         for p in written:
             print(p)

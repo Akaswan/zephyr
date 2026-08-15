@@ -35,3 +35,4 @@
 - [DONE] The wifi picker doesn't really work that well. I tried to connect to a wifi and like I couldn't write the password, and when I clicked connect it just opened a DMS window for it.
 - [DONE] I want to get rid of all DMS integration, some examples of this is like the keybinds, and the wifi stuff, and like the brightness and volume pop ups that show when you change the brightness or volume from the keyboard.
 - [DONE] In this state right now I can't change the brightness through the hub window.
+- [DONE] In the keybinds part of the settings you should be able to change the binds, add new binds, etc

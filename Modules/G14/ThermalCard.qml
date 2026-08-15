@@ -58,7 +58,9 @@ Card {
         Stat {
             Layout.preferredWidth: 1
             icon: "developer_board"
-            label: root.gpu.state === "active" ? "DGPU" : "DGPU (ASLEEP)"
+            // Not "DGPU (ASLEEP)": a stat label names the thing, and the "--" beside it
+            // already says there is no reading to have.
+            label: "DGPU"
             value: root.reading(root.gpu.temp)
             suffix: "°C"
             ratio: root.ratioOf(root.gpu.temp)

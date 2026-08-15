@@ -45,7 +45,6 @@ ColumnLayout {
         last: true
     }
 
-    Note {
-        text: "This machine has no built-in NIC — this is whatever is on the USB-C dongle."
-    }
+    // No built-in NIC on this machine -- whatever is here came in on the USB-C dongle. That
+    // is a fact about the hardware, not something the panel has to say out loud every time.
 }

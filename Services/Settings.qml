@@ -114,7 +114,6 @@ Singleton {
             suspend: 900,
             lidClose: "suspend",     // suspend | lock | ignore
             lockBeforeSuspend: true,
-            powerProfile: "Quiet",
             keyboardBrightness: 0,
             slashEnabled: false
         })
@@ -125,7 +124,6 @@ Singleton {
             suspend: 0,
             lidClose: "ignore",      // clamshell: a docked closed lid is normal operation
             lockBeforeSuspend: true,
-            powerProfile: "Performance",
             keyboardBrightness: 3,
             slashEnabled: true
         })
@@ -137,6 +135,44 @@ Singleton {
             laptop: false,
             desktop: false
         })
+
+    // ---- per power source ----
+    // A second, finer axis than Laptop/Desktop, and a different question: that one
+    // asks "am I set up at a desk", this one asks "how much power can this machine
+    // actually draw". They are not the same -- a 100W USB-C charger and a 240W barrel
+    // are both "on AC" and only one of them can feed Performance without the pack
+    // draining underneath it. `Services/PowerSource.qml` owns the behaviour; the
+    // profile lives here rather than in the Laptop/Desktop blocks above because two
+    // axes writing one attribute is two writers fighting.
+    //
+    // Seeded with what asusd's own change_platform_profile_on_ac/battery rule used to
+    // do, so taking that over changes nothing until the memory learns something else.
+    // `refreshHz` is deliberately absent from the seed: an unasked-for drop to 60Hz on
+    // first unplug is a surprise, and the memory fills it in the moment the rate is
+    // set by hand in that state.
+    // Merged per source, not per map: a stored block naming only `refreshHz` must not
+    // drop the seeded profile beside it, which a single top-level Object.assign would.
+    readonly property var powerSources: {
+        const stored = root.data.powerSources ?? ({});
+        const out = {};
+        for (const name of ["barrel", "usbc", "battery"])
+            out[name] = Object.assign({}, root.defaultPowerSources[name], stored[name] ?? ({}));
+        return out;
+    }
+
+    readonly property var defaultPowerSources: ({
+            barrel: {
+                powerProfile: "Performance"
+            },
+            usbc: {
+                powerProfile: "Balanced"
+            },
+            battery: {
+                powerProfile: "Quiet"
+            }
+        })
+
+    readonly property bool powerSourceMemory: root.data.powerSourceMemory ?? true
 
     // Input (SPEC §4.17 -> niri `input`)
     readonly property real mouseSpeed: root.data.mouseSpeed ?? 0
@@ -272,6 +308,18 @@ Singleton {
 
     function markLearned(mode: string) {
         root.setIn("learned", mode, true);
+    }
+
+    // The per-source block, merged rather than replaced: a source remembers several
+    // independent keys and a write naming one of them must not drop the others.
+    function setSource(source: string, key: string, value) {
+        const block = Object.assign({}, root.powerSources[source] ?? ({}));
+        block[key] = value;
+        root.setIn("powerSources", source, block);
+    }
+
+    function forgetSource(source: string) {
+        root.setIn("powerSources", source, root.defaultPowerSources[source] ?? ({}));
     }
 
     // Untyped return on purpose: the same accessor serves the real-valued tweaks and

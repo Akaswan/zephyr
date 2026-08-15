@@ -538,6 +538,140 @@ That is the whole of the "nothing has contrast in atmospheric" report.
   above white, and the eye needs smaller steps on light grounds anyway) rather than
   adding a light-mode branch to every token.
 
+## Three power sources, and the axis that owns the profile
+
+The machine can be powered three ways and the shell now knows which: **barrel**,
+**USB-C**, or **battery**. `Services/PowerSource.qml` owns the axis, and it remembers
+the platform profile and the internal panel's refresh rate per source, learned as you
+go.
+
+**The detection is ordered, and the order is the whole trick.** `~/.local/bin/g14-sensors`
+`power_source()` tests USB-C *first and positively*, off the UCSI connector supplies
+(`/sys/class/power_supply/ucsi-source-psy-*/online`), and only then falls back to
+`ACAD/online` for barrel. That matters because this machine does not answer the
+question you would otherwise need answered — whether `ACAD`, the generic ACPI adapter,
+is raised by a Type-C charger or only by the barrel jack. Both readings give the same
+three answers under this ordering, so the ambiguity never has to be resolved. Do not
+"simplify" it to test `ACAD` first. Barrel *and* USB-C attached at once reports as
+`usbc`; nothing distinguishes them at that point and it is the lower power budget.
+
+**The profile had three writers and now has one.** This is the part that will bite:
+
+- **asusd's own rule.** `/etc/asusd/asusd.ron` ships
+  `change_platform_profile_on_ac: true` / `change_platform_profile_on_battery: true`,
+  which slams Performance the instant any adapter appears and Quiet when it leaves.
+  It has no barrel/USB-C concept. Both flags must be **false** for this feature to
+  work, followed by `systemctl restart asusd`. If profiles start snapping back to
+  Performance on their own, check that file first — nothing in this repo can stop it.
+- **`Services/Mode.qml` gave the profile up.** It used to apply `settings.powerProfile`
+  on every Laptop/Desktop transition; `powerProfile` is gone from `Settings.defaultLaptop`
+  and `defaultDesktop` entirely. Mode keeps what is genuinely about being docked — idle
+  timeouts, lid policy, lighting. Do not put a profile write back into it.
+- The G14 panel's own control stays, and now also calls `PowerSource.remember()`.
+
+Why two axes rather than folding this into Mode: Mode asks "am I set up at a desk"
+(AC **and** an external display), this asks "how much power can the machine draw". A
+100W USB-C brick and the 240W barrel are the same thing to Mode and are not the same
+thing to a Performance profile. One attribute, one axis.
+
+Things that will cost an hour:
+
+- **Capture is disarmed across a transition**, and that is not optional. The profile
+  arrives up to a poll after `asusctl` is called, so a capture running in that window
+  writes the *previous* source's values into the bucket for the one just entered — and
+  the memory converges on one value for all three. `enter()` clears `capturing`,
+  `settleTimer` (8s) re-arms it. If the hardware never adopted what was asked for,
+  capture records what actually happened: the memory holds reality, not intent.
+- **`onCapturingChanged` captures once on re-arm**, not just on the next change.
+  Without it a state whose values are already correct is never recorded and the bucket
+  stays empty forever — "last used" has to include "what it already was".
+- `remember()` forces `capturing` true, because a value set by hand inside the settling
+  window is unambiguous and is exactly when someone is most likely to change it.
+- **The refresh rate is stored as rounded Hz, never as niri's mode string.** niri
+  reports 60001 mHz and wants its own exact string back, so `applyHz()` looks the
+  string up from the live mode list at apply time. A stored string goes stale the
+  moment the panel runs at another resolution. Same reason `DisplayCard` carries the
+  string through rather than rebuilding it.
+- **`refreshHz` is deliberately absent from the seeds** in `Settings.defaultPowerSources`
+  (which otherwise reproduce asusd's old rule: Performance / Balanced / Quiet, so
+  taking the rule over changes nothing). An unasked-for drop to 60Hz on first unplug is
+  a worse surprise than doing nothing; the memory fills it in the moment a rate is set
+  by hand in that state. "Leave alone" is a real value in the HardwarePage selector.
+- `Settings.powerSources` merges the seeds **per source**, not with one top-level
+  `Object.assign` — a stored block naming only `refreshHz` must not drop the profile
+  beside it.
+- `PowerSource.arm()` is called from `shell.qml`, for the usual reason: it is read only
+  from the G14 panel and HardwarePage, both destroyed on close, so on a session where
+  neither was opened nothing would notice the barrel coming out.
+- `Modules/Settings/HardwarePage.qml` now carries **two** selectors — Power source and
+  Mode — and scrolls (quirk 1). `Mode.displayReason` exists so the G14 glance line can
+  show the power source without also repeating "on AC".
+
+## Checking an icon name before you use it
+
+`bin/glyph-check apps monitor usb usb_c` answers the question CLAUDE.md used to only
+warn about. `MaterialIcon` renders a ligature name, and a name
+`Assets/fonts/MaterialSymbolsRounded.ttf` lacks comes out as literal overflowing
+**text** — no Qt warning, nothing in `qs log`, invisible until someone looks at the
+panel. It is a pure-stdlib TTF parse (cmap → GSUB lookup type 4); fontTools, harfbuzz
+and `ttx` are all absent on this machine, which is why it is hand-rolled. Exits
+non-zero if any name is missing, so it can gate a change rather than only inform one.
+Verified: `usb`, `power`, `charger`, `battery_full` exist; `usb_c` does not.
+
+## Words in the shell (NEEDS_CHANGING — completed)
+
+"There are many unnecessary notes… this is too verbose, and really doesn't convey the
+right message either" — the example given was the G14 glance line, which read
+`▣ Freed (hidden from niri)`: a glyph, a state, and a parenthetical explaining an
+implementation detail nobody had asked about. It was not one bad string. Roughly forty
+of them across the shell were doing the same three things, so the fix is a rule rather
+than a list.
+
+**A label names the thing. It does not explain it, justify it, or repeat itself.** The
+three failures, each with the shape to look for:
+
+- **The parenthetical.** `Freed (hidden from niri)`, `DGPU (ASLEEP)`, `dGPU awake, idle`,
+  `50% brightness`. A qualifier bolted onto a state, saying either how the state was
+  achieved or something the value beside it already says. `Services/Mode.qml`'s
+  `dgpuState` is now `No dGPU` / `Asleep` / `Awake` / `Driving display` — it is read
+  beside a `developer_board` glyph in all three places it appears, so it does not carry
+  the word "dGPU" either. `HardwarePage.qml` is the one site that wants the word and
+  composes it there.
+- **The subtitle that restates its label.** `ListRow.sub` was the worst offender:
+  "Apps — Installed launchable applications", "Natural scrolling — Content follows your
+  fingers", "Slash ledbar — The lid light strip". A `sub` earns its place only when it
+  carries a *value* (an address, a battery percentage, `sudo pacman -S wlsunset`) or a
+  state the label cannot (`On battery`). `ListRow` already hides an empty `sub`, so
+  deleting the line is the whole edit.
+- **The `Note` that is documentation.** "Tweaks are saved per style — each one keeps its
+  own set, and Reset only clears this one." A Note is a footnote, not a paragraph: it
+  survives if it tells you something you cannot see and would otherwise get wrong
+  ("Switching profile rewrites these.", "Comma-separated. Enter to apply."). It goes if
+  it explains why the shell is built the way it is — that belongs in a code comment, and
+  in several cases the comment is where it went.
+
+Empty states got the same treatment: `No networks found — tap Scan` → `No networks`
+(the Scan button is right there), `Nothing is hidden. Search for an app above to add
+it.` → `Nothing hidden`.
+
+`Widgets/Note.qml` now defaults to `visible: root.text !== ""`, because culling a note
+otherwise leaves a blank line where it used to be, and several are conditional. **A call
+site that sets `visible` itself replaces that default** — so a Note with an explicit
+`visible` must never resolve to empty text. Two in `ThemePage.qml` did after this pass;
+one was deleted, and the other was a `Layout.fillWidth` Note acting as the spacer before
+the Regenerate chip, so it gave up `fillWidth` to a real `Item` spacer beside it.
+
+What was deliberately kept: the three style blurbs on StylePage (three-word lists, and
+they are how you pick a style you have not seen), toast prompt bodies (a prompt has to
+state its consequence — but "Nothing needs it and you're on battery. This restarts the
+session." is now "Nothing needs it. Restarts the session."), and anything naming a fix
+you can act on.
+
+`Mode.reason` and `Mode.detail` are **gone**, not shortened. Both spelled out the AC half
+of the answer that `PowerSource.label` now gives better — barrel and USB-C are two answers
+where "on AC" was one — so every consumer was repeating itself. `Mode.displayReason` is
+what is left.
+
 ## The separator dot
 
 `Widgets/Dot.qml` is the `·` between two readouts — date · time in the clock pill,
@@ -613,6 +747,45 @@ is a weight, not a hue.
 
 Do not reintroduce accent-on-normal here. If something new needs to stand out in the bar,
 it needs to earn it by being abnormal.
+
+## A tile's two targets, and why the chip has its own ring
+
+"It's difficult to tell whether clicking a card will drop it down or enable/disable it"
+is `Widgets/Tile.qml`, and only that file — the six expandable tiles (Wi-Fi, Bluetooth,
+Ethernet, Night Light, Keep Awake, Slash ledbar). The split itself is right and is not
+what to change: **the body is the switch, the chevron is the disclosure.** What was
+missing is that neither half was drawn.
+
+- **Hover did not discriminate.** The chevron's MouseArea is a *child* of the body's, so
+  `body.containsMouse` stays true over it and the whole tile lit identically either way.
+  `hovered`/`pressed` are now scoped (`&& !chev.containsMouse`), so the pointer visibly
+  hands off between the two. This binding is correct whichever way Qt routes the hover —
+  don't "simplify" it back on the theory that the child already blocks the parent.
+- **The chevron is a chip now**, matching every other disclosure in the shell (they are
+  all `IconButton`). It cannot literally *be* an IconButton: the body's MouseArea is
+  declared over the whole surface and takes the chip's hover and press first. So the chip
+  is drawn inside the layout and driven by the nested MouseArea.
+- **A `Surface.Role.Control` chip on a Control tile is invisible at rest**, which is the
+  trap. Same fill as the tile under it, and `rimControl` is `0.00` in both frosted styles
+  — so the chip only appeared once you found it with the pointer, which was the original
+  complaint verbatim. It needs a mark of its own.
+- **That mark is a scrim, not a ring**, and the first pass got it wrong. An outlined
+  circle (the `DisplaysPage` monitor-silhouette answer) is a hard edge on a surface that
+  has none, and it read as something dropped onto the tile rather than part of it — "the
+  circle and icon look out of place" was that. A soft disc separates just as well and
+  belongs to what it sits on. It is mixed from the **tile's own `contentColor`**, not from
+  `outline`: on an accent-filled tile a neutral grey disc goes muddy, and this one cannot.
+- Open is the rotation plus the glyph coming up to full weight, with the detail unfolding
+  right underneath. **No accent on the chip** — a disclosure is not one of the four things
+  solid accent is spent on (§2.6), and an accent glyph would vanish on a tile that is
+  already accent-filled because it is on.
+- `Tile.discloseSize` (22) is reserved on the icon row of **every** tile, expandable or
+  not, or a row that mixes the two comes out ragged. The Hub's Screen card is that row:
+  Night Light, Appearance (no chevron), Keep Awake.
+
+One deliberate inconsistency left: `ConnectivityCard.qml`'s Ethernet tile expands from its
+body as well as its chip. There is nothing to toggle there, so no press can surprise you —
+the rule only has to hold where both meanings exist.
 
 ## The workspace switch
 
@@ -792,6 +965,66 @@ where it was. `Config/Style.qml` now exposes `groundTint` and `groundLift`;
   to `#272728`. That is the check to repeat — one grep across the four files, not a
   screenshot.
 
+**`--dark-lift` is superseded, and the two rows above it are the reason.** The lift was a
+per-style constant standing in for "how far a translucent surface sits above its ground",
+and both halves of it were measurably wrong; "the vscode theme is off, I want it to look
+more like the settings" was those two faults, not a taste disagreement.
+
+- `_relight` *preserves* a colour's channel ratio, so brightening it **amplifies** chroma.
+  `Config/Style.qml`'s `shade` does the opposite: a step toward white compresses chroma in
+  proportion to the step. So the shell's own surfaces come out neutral where the same
+  palette relit for an application comes out saturated. Measured, dark, tint 0.62: VS
+  Code's editor was `43,43,56` (B−R = 13, a navy slab); the shell's card composites to
+  `39,39,45` (B−R = 6, steel). Same brightness, different colour — and the colour is what
+  got reported. Both `_relight` notes above stay true; the error was using it on the
+  neutral ramp, where nothing is carrying hue that a `shade` step would not carry too.
+- One flat lift moves the whole ladder without spreading it. VS Code's chrome spanned five
+  levels of brightness where the settings window spans twenty.
+
+So the shell now hands over what it actually paints instead of a constant.
+`Config/Style.qml` exposes `groundFills` (the four fills `Widgets/Surface.qml` composites
+— panel, card, well, control — as `#aarrggbb`, via `Style.hex()`) and `groundFrost` (the
+style's `frostDim`, or **negative** for a style that draws no frost, which is
+Architectural). `Services/Theming.qml` passes them as `--ground-fills` / `--ground-frost`,
+plus `--image` **on `render` as well as `apply`** — the frost the applications are being
+matched to is made of that image, so a plain re-render has to be able to read it.
+
+`bin/zephyr-theme`'s `ground_rungs()` then rebuilds the stack the eye is looking at:
+`panel = panelFill over frost`, `card = cardFill over panel`, and well and control each
+`over card` — they sit *in* a card, not on each other. `frost_ground()` is the wallpaper's
+mean pixel put through `Widgets/Frost.qml`'s own transform (desaturate 0.3, multiply by
+`1 − frostDim`); a blur does not move a mean, so a mean stands in for it honestly.
+`apply_ground_ladder()` lays each palette ground role onto that ramp at its own normalised
+position, so the darkest rung stays the darkest rung and every ground an application
+receives is a colour the shell paints. `apply_dark_tint()` is still there and still
+correct — it is what a bare CLI run gets, where there is no shell to ask.
+
+- **A global wallpaper mean is the only stationary answer, and it is also the limit of
+  this.** A panel frosts whatever it happens to be over; an application window does not
+  move. Drag the settings window onto the sky and it will read lighter than any opaque
+  app. Measured on this wallpaper: the frost under the centred settings window solves to
+  `105,122,154` against a global mean of `79,82,90`. If someone reports the shell looking
+  lighter than their editor, that is this, and it is not a bug to fix in the ladder.
+- Measured, dark, Atmospheric, tint 0.62 / sep 0.95: the rungs are panel `#212229`, card
+  `#26272d`, well `#303036`, control `#36363c`. `window_bg_color` / `editor.background`
+  land on `#25262c`, kitty `background` / nvim `Normal` on `#212229` (a terminal is all
+  frame and no content field, so it is a panel; VS Code has both). Same one-grep check as
+  above.
+
+**VS Code has its own template now**: `Assets/templates/vscode-color-theme-dark.json`,
+which shadows the DMS one by name (`find_template` resolves `Assets/templates` first).
+The DMS mapping put every VS Code surface on two adjacent rungs, which is the other half
+of why the window read flat. It uses the shell's role vocabulary, and the mapping is the
+part to keep: `background` = Panel (title bar, activity bar, side bar, bottom panel,
+status bar), `surface` = Card (editor, terminal, active tab), `surface_container` = the
+tab strip and section headers, `surface_container_high` = Well (inputs, menus, widgets,
+hovered rows), `surface_container_highest` = Control (focused rows, badges, keybinding
+chips). **A Panel is darker than the Card on it** — that is the shell's ordering, not VS
+Code's usual editor-is-darkest convention, and it is deliberate: VS Code has the same
+layout as `SettingsWindow.qml`, a dark rail beside a lighter content field, so it gets the
+same ladder. There is no light counterpart; `light_template` still resolves to the DMS one
+and the ground ladder is dark-mode only.
+
 **A Quickshell singleton nobody reads is never built**, and `Theming` was one. It is
 referenced only from `Modules/Settings/ThemePage.qml` and from inside a function in
 `Services/Wallpaper.qml`, so on a session where neither happened the object did not exist
@@ -807,9 +1040,40 @@ already used.
 
 ## GTK dialogs: two vocabularies, and Adwaita's gradients
 
-`Assets/templates/gtk-apps.css` is appended to DMS's `gtk-colors.css` by `bin/zephyr-theme`
+`Assets/templates/gtk-apps.css` is appended to `gtk-colors.css` by `bin/zephyr-theme`
 and renders to **both** `~/.config/gtk-3.0/gtk.css` and `~/.config/gtk-4.0/gtk.css`. Two
 things about it are non-obvious and were the whole of "GTK dialogs aren't themed":
+
+**Both files now carry the shell's role ladder**, and `gtk-colors.css` is **first-party**
+too — `Assets/templates/gtk-colors.css` shadows the DMS one by name, the same way the VS
+Code template does. (`gtk-light-colors.css` is still DMS's; the ground ladder is dark-mode
+only.) The DMS mapping had window, view, headerbar and dialog on the *same* role with the
+sidebar one rung above, so once the ground ladder started handing over real elevation,
+GTK was the last thing still landing inside a four-level band — a Thunar window was one
+colour from the shortcuts pane to the far edge of the file list. The mapping, identical in
+both files and matching the VS Code template:
+
+| role | shell | GTK |
+| --- | --- | --- |
+| `background` | Panel | window ground, headerbar/toolbar, places sidebar, status bar, a dialog's action strip |
+| `surface` | Card | file views, lists, treeviews, dialog bodies, cards |
+| `surface_container` | — | column headers, disabled controls, secondary sidebars |
+| `surface_container_high` | Well | entries, popovers, menus, hovered rows, **every hairline** |
+| `surface_container_highest` | Control | buttons, checks/radios, popover borders |
+
+Two things that follow and are easy to undo by accident: **a Panel is darker than the Card
+on it**, and **a button must not share a fill with the entry beside it** (DESIGN.md §6 —
+the control/well pair separates on fill). Measured on a live Thunar: sidebar and status bar
+`#212229`, file view `#25262c`, path entry `#2e2f35`, buttons `#35363b`.
+
+**Specificity is what actually decides the sidebar**, and it cost a round trip. Thunar's
+shortcuts pane is a `GtkTreeView`, so `treeview.view` in the content block (0,1,1) outranks
+`.shortcuts-pane` (0,1,0) and the pane took the file view's rung no matter what the sidebar
+rule said. The fix is a descendant selector (`.sidebar treeview.view`, `.shortcuts-pane
+.view`, …) setting `background-color: transparent` so the pane's own Panel shows through —
+and the same one rung up for `list row`, which is an element selector and therefore matches
+places rows too. Transparent rather than a second copy of the colour, so the hover and
+selection rules still win.
 
 - **The base template defines only the libadwaita colour names** (`window_bg_color`,
   `view_bg_color`, `headerbar_bg_color`, …). GTK4/libadwaita apps read those, and so does
@@ -914,6 +1178,18 @@ gdbus call --session --dest org.freedesktop.portal.Desktop \
 That leaves the dialog on screen after `gdbus` exits; close it with
 `niri msg action close-window --id <id>` (find it in `niri msg -j windows`, app_id
 `xdg-desktop-portal-gtk`).
+
+**The chooser's height is a niri window rule, not a GTK setting.** "The select-folder
+dialog is as tall as the screen" was `config.kdl`'s `open-floating` rule matching
+`^xdg-desktop-portal$` — anchored at the end, so it matched nothing, because the window
+is drawn by the *backend* and carries app_id `xdg-desktop-portal-gtk`. The dialog tiled,
+and a tiled window is stretched to the full column height. The match is now
+`^xdg-desktop-portal` (no trailing `$`), which also covers `-gnome`. Only once it floats
+does `org.gtk.Settings.FileChooser window-size` mean anything — GTK **re-saves that key
+every time the dialog closes**, so a single tiled appearance writes the full-height size
+straight back and it looks like the gsettings change did not take. Fix the rule first,
+then set the size (`880 560` here → ~607px of window). Same key for VS Code's Ctrl+O:
+Electron routes it through the portal.
 
 Unrelated to `inode/directory` in `~/.config/mimeapps.list`, which is `thunar.desktop` and
 is correct. Thunar ships no portal backend and can never serve a file dialog. Nautilus is
@@ -1022,3 +1298,207 @@ anything.
 The power buttons run `systemctl suspend|reboot|poweroff` as the `greeter` user. logind
 should allow it from an active seat session; it has not been verified from the real
 greeter, and the failure mode is a button that does nothing.
+
+## Locking on lid close, and the singleton that was never built
+
+"Close the lid, open it, come back locked" was two faults, and the second one is the
+one to check first anywhere else in this tree.
+
+- **`Services/Idle.qml` was never instantiated.** It is referenced only from
+  `Modules/Settings/PowerPage.qml` (lazily loaded) and from *inside a function body* in
+  `Modules/Session/ShellIpc.qml` — neither builds a Quickshell singleton — so on a normal
+  session the whole of SPEC §4.9 was absent: no screen-off timer, no idle lock, no idle
+  suspend, no lid handling. `shell.qml` now calls `Idle.arm()` beside `Theming.arm()` and
+  `GreeterSync.arm()`. Same trap, third occurrence. To check whether a polling service is
+  actually alive, look for its child process rather than reading the code:
+  `pgrep -a -P $(pgrep -x qs)` — Idle's lid poll shows up as the `cat /proc/acpi/button/lid/*`
+  line every two seconds.
+- **The lid poll can never win a suspend, and this is not fixable by polling faster.**
+  logind's default `HandleLidSwitch=suspend` acts on the input event; the journal reads
+  `Lid closed.` / `Suspending...` in the same second (`journalctl -b -u systemd-logind`).
+  The machine is down before the two-second poll runs, and it resumes with the lid already
+  open — so `lidClosed` never flips and `onLidClosed()` never fires. The poll is still
+  there and still correct for the `lock` and `ignore` policies, where nothing suspends.
+
+Lock-before-sleep therefore hangs off logind's `PrepareForSleep`, which covers every route
+into suspend (lid, idle timer, power menu, a terminal) rather than one of them:
+
+- Quickshell binds no general D-Bus API, so it is `gdbus monitor --system --dest
+  org.freedesktop.login1`, wrapped in **`stdbuf -oL`** — glib block-buffers stdout when it
+  is a pipe, and a signal stuck in a 4KB buffer arrives after the resume it was about.
+  Signal line: `/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (true,)`.
+- **A delay inhibitor must already be held when the signal arrives.** `PrepareForSleep(true)`
+  is a notification, not a question: with nothing delaying it, logind suspends immediately
+  and the lock surface never gets a frame to map, so the machine resumes showing the desktop
+  with a lock screen fading in over it. `systemd-inhibit --what=sleep --mode=delay ... sleep
+  infinity` is held from startup and re-taken in `onResumed()`; `releaseSleep` (500ms) drops
+  it, and dropping it *is* the suspend, so that timer must not be made conditional.
+  `--mode=delay --what=sleep` needs no privileges; `systemd-inhibit --list` shows it as
+  `Zephyr`, and logind's `InhibitDelayMaxSec` (5s) is the ceiling.
+- `onResumed()` also re-locks if `lockBeforeSuspend` is not false. Pure backstop, free when
+  the pre-sleep lock took, and the only thing standing between a shell that restarted across
+  the suspend and an unlocked session.
+
+## Tasks — the process table on Mod+M
+
+The fourth modal surface, beside the launcher, Settings and the power menu:
+`Modules/Tasks/TasksWindow.qml` over `Services/Tasks.qml`, with `SystemStrip.qml`
+(one slim row of readouts), `ProcessCard.qml` (filter, sortable table, action strip)
+and `TaskRow.qml`. `Panels.tasksOpen`/`tasksScreen`/`toggleTasks()`, `shell tasks` on
+the IPC surface, and `Mod+M` in `zephyr-binds.kdl` — the key DMS used, listed at the
+bottom of that file until now as a surface Zephyr did not have.
+
+**It is a task killer with a readout on it, not a system monitor with a list under
+it,** and the first pass had that backwards: an `OverviewCard` of four `Stat` wells
+plus two history traces took a third of the window and left fifteen rows' worth of
+table showing six. `SystemStrip.qml` replaced it — one Well, four one-line readings,
+34px — and everything else went to the table. If something new wants to live above
+the table, it is almost certainly wrong; the strip is the budget. `End task` is the
+window's one `primary` chip for the same reason, gated on there being a selection so
+it lights up rather than sitting lit.
+
+**It does not read `ps -o pcpu`, and that is the whole of why the service is 300
+lines rather than 20.** `pcpu` is a process' *lifetime average* — CPU time over
+elapsed time since it started — so a browser three days up at 2% average still reads
+2% while it is pegging a core, which is the one moment anyone opens a task manager.
+`SysInfo.qml`'s top-six list has this flaw and is left as it is; it is a glance
+readout, not a diagnosis. The column here is a real delta: `utime + stime` out of
+`/proc/<pid>/stat`, differenced against the previous sample.
+
+- **The divisor is `/proc/stat`'s aggregate `cpu` line, and that is what removes
+  every constant.** It sums all cores, so `delta_process / delta_total` is already a
+  share of the whole machine — no `HZ`, no core count, nothing to get wrong on
+  another machine. It is also the unit the CPU gauge at the top of the window is in,
+  so the column adds up to the reading above it rather than disagreeing with it.
+  (htop's share-of-one-core would not.)
+- **`ps` still runs, for the names only.** `/proc/<pid>/stat`'s `comm` is truncated
+  to fifteen characters, which is where "Isolated Web Co" comes from. One `bash -lc`
+  emits both as `#`-marked sections — the shape `SysInfo.qml` uses, and for the same
+  reason: building JSON in shell means quoting arbitrary argv by hand, and one
+  process started with a stray quote yields an unparseable blob.
+- The awk strips through the **last** `)`, not the first: a process name may legally
+  contain a parenthesis. Everything after it is whitespace-separated and safe to
+  split, offset by two — `utime` is /proc field 14, which is `f[12]` there.
+- **CPU is smoothed (`cpuSmoothing`, 0.45) and this is not cosmetic.** A two-second
+  delta is noisy and the CPU column is the default sort key; unsmoothed, the top ten
+  rows swap places every tick and you cannot point at anything. Only smoothed against
+  a reading *that pid* had — seeding a new process from a recycled pid's history
+  would be worse than not smoothing.
+- **The first two samples come 500ms apart**, then it settles to 2s. Every number is
+  a delta, so the first sample is a baseline with nothing in it; at the resting
+  interval the table sits at a uniform zero in a meaningless order for two seconds
+  after opening. `warming` is that state, said out loud on screen.
+- Everything is dropped in `onEnabledChanged` when the window closes. The deltas
+  would otherwise report however long it was shut as one enormous spike, and the
+  traces would draw the gap as continuous time.
+
+Four things about the UI worth not rediscovering:
+
+- **The table's model is a `ListModel` synced in place, never `Tasks.rows` directly,
+  and that is the whole of "it scrolls back to the top every two seconds".** Handing
+  a `ListView` a fresh JS array is a model *reset*, and a reset sends the view to
+  `contentY: 0` — so every sample threw away wherever you had scrolled to, which on a
+  four-hundred-row table means it cannot be scrolled at all. `ProcessCard.syncModel()`
+  overwrites what is there with `set()`, appends what is new, drops the tail; `set()`
+  on an existing index emits a change rather than a reset. Verified on the live shell
+  by parking `contentY` at 240 and logging it three samples later — still 240. It also
+  stops the delegates being rebuilt every tick, so app icons no longer reload and a
+  re-sort reads as numbers moving instead of the list flickering. `dynamicRoles: true`
+  because a row carries a `pids` **array**, which a plain ListModel would flatten into
+  a nested ListModel on the way in; it has to be set before the first insert. The
+  delegate takes the role by name (`required property var rowData`), not `modelData`.
+- **The table is built from `Surface { role: Well }`, not from `Widgets/Well.qml`.**
+  Well anchors its inner column left/right/**top** only, so it sizes to content and a
+  `Layout.fillHeight` inside one is silently ignored (this is quirk 1 wearing a
+  different hat). `NotifPanel` works around it with a tuned `implicitHeight`; a table
+  has to take the card's leftover height, so it owns its own filling layout.
+- **The column headings are in `ProcessCard.qml` and the cells are in `TaskRow.qml`.**
+  The only thing keeping them lined up is that both read `Theme.taskCpuColumn` /
+  `taskMemColumn` / `taskPidColumn` / `taskIconSize`, and that the heading row carries
+  the row's own `padWell` inset *plus* `taskScrollGutter`. The sort arrow sits
+  **before** the label, so a right-aligned heading's last character stays on the
+  column edge whether or not it is the active one.
+- **The row's CPU wash is a horizontal gradient, not a flat bar.** Flat, with a
+  rounded right edge, it reads as a half-drawn hover — as a surface rather than as a
+  quantity. It is also scaled to the busiest row (`Tasks.cpuScale`, floor 6) rather
+  than to 100%: on an idle machine every absolute bar is one pixel and the column
+  stops saying anything.
+
+Selection is by key (`"g:<name>"` or `"p:<pid>"`), never by index — the list re-sorts
+under the pointer every two seconds, so an index would quietly come to mean a
+different process between picking one and pressing End task on it. End task sends
+TERM unguarded; Force quit sends KILL and needs a second press within three seconds,
+its own label having changed to "Confirm". In the Apps view a row is every process of
+one program, and both act on all of them.
+
+## Keybinds are editable now, one line at a time (NEEDS_CHANGING — completed)
+
+The page was a read-only cheat sheet and the comment at the top of it argued at length
+that it had to stay one: writing binds would mean re-emitting arbitrary hand-written KDL
+(which is the problem `NiriWrite` exists to avoid) or moving every bind into a generated
+file (which takes them out of the file the user maintains). Both halves of that are still
+true. The conclusion was too narrow.
+
+**A bind is one line.** `Key attrs { action; }`, every one of them, in both files —
+checked before building anything on it. So a bind is addressable as *(file, line index)*
+and editable as one line: replace that line, drop it, or insert one before the binds
+block's closing brace. Every other byte — comments, blank lines, section headers,
+whatever spacing the user chose — is untouched because it is never rewritten. That is a
+much smaller claim than "Zephyr owns this file", and it is the whole reason this is safe.
+
+`Services/Binds.qml` is the service; `Modules/Settings/KeybindsPage.qml` is the UI over
+it. Two properties are load-bearing and should not be traded away:
+
+- **A bind the parser does not recognise is invisible, and invisible is safe.** It is
+  never listed, never renumbered, never rewritten. The cheat sheet's failure mode (show
+  less than is there) is deliberately kept as the editor's failure mode too.
+- **Nothing is written until `niri validate` accepts it.** The candidate line is
+  validated *on its own*, in a `binds { … }` config in a `mktemp` file — so a typo never
+  reaches the real file, niri never sees a broken config, and there is nothing to roll
+  back. niri's error text is what the user is shown (`_reason()` takes the last `╰─▶`
+  arm, which is the actual cause: "invalid key: Bogus"). Deleting a line is the one
+  operation with nothing to validate and skips it.
+
+Things that will cost an hour:
+
+- **`recent-windows { binds { … } }` in config.kdl is not the binds block.** The parser
+  counts braces per line and only accepts a `binds {` that opens at **top level**.
+- **Comment stripping has to respect quotes.** `spawn "sh" "-c" "a // b"` is a legal
+  bind, and a naive `//` strip truncates it mid-action and then silently fails to match
+  it — which, per the rule above, means it quietly becomes uneditable.
+- **Line numbers are only valid against the text they were parsed from.** The file stays
+  the user's to hand-edit, so every write re-reads it and checks the target line still
+  parses as the same key before touching it (`_stillThere`), and the page closes an open
+  editor on `onBindsChanged`.
+- **Duplicates are shown, not filtered.** niri takes the first bind it finds for a key,
+  so a later duplicate is a line that is present and does nothing — exactly what someone
+  opens this page to explain. The cheat sheet dropped them; the editor marks them
+  `shadowed` and strikes the key through. `conflict()` warns before writing a new one,
+  as a warning and not a block, because niri does not treat it as an error either.
+- **Attributes the editor has no control for are carried through verbatim.**
+  `allow-inhibiting=false` and `cooldown-ms=` are rarer than the three the form owns
+  (`hotkey-overlay-title`, `allow-when-locked`, `repeat=false`), not less real.
+  `extraAttrs()`/`attrsFor()` are the round trip; re-saving an unchanged bind must come
+  out byte-identical, and add→edit→delete must leave the file identical to before.
+- **New binds go to the included binds file, not config.kdl** (`defaultTarget`), because
+  that is where nearly all of them are. The include is resolved from
+  `NiriConfig.includes` (first one ending in `binds.kdl`), not hardcoded.
+
+**Key capture works, with one limit that cannot be engineered away.** niri handles a
+bound combination itself and never forwards it, so pressing an already-bound key while
+the capture is listening fires *that bind* and nothing arrives — the field stays empty.
+The note under the capture says so, and the key field is always typeable as the way to
+reuse a combination. `Binds.comboName(qtKey, modifiers)` maps Qt to xkb names; note that
+the shifted punctuation half of `_punct` maps **back to the base keysym** (`<` → `comma`),
+because Shift is a modifier in niri and not a different key.
+
+**`Widgets/Expander.qml` gained a `role`** (default `Well`, unchanged everywhere else).
+The editor form asks for `Card`. A `Field` is itself a Well, and in Atmospheric a Well on
+a Well is literally the same colour — the field's pill vanishes and the placeholder
+floats on nothing. Every other Expander in the shell sits inside a Card and holds a
+value, which is why this never came up before. `Modules/Hub/ClipboardCard.qml`'s filter
+field is the other Well-in-Well and has the same problem if anyone looks at it.
+
+`GroupLabel` sets `Layout.fillWidth: true`, so a label beside a field in a RowLayout eats
+every spare pixel and the field collapses to zero — set `Layout.fillWidth: false` next to
+the `Layout.preferredWidth`. Same trap `SettingsWindow.qml`'s nav column documents.

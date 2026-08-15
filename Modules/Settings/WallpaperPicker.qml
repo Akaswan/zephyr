@@ -317,7 +317,7 @@ ColumnLayout {
                 return root.entries[root.hoveredIndex].name;
             if (root.current !== "")
                 return root.display(root.current);
-            return "None set — the shell draws its own, and frost has nothing to sample without one";
+            return "None set";
         }
     }
 

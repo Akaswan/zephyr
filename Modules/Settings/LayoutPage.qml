@@ -30,7 +30,7 @@ ColumnLayout {
                 icon: "space_bar",
                 from: 0,
                 to: 32,
-                note: "The bar's inset and the space around panels follow this."
+                note: ""
             },
             {
                 key: "cornerRadius",
@@ -38,7 +38,7 @@ ColumnLayout {
                 icon: "rounded_corner",
                 from: 0,
                 to: 24,
-                note: "Every surface in the shell derives its radius from this, by size class."
+                note: ""
             },
             {
                 key: "borderWidth",
@@ -54,7 +54,7 @@ ColumnLayout {
                 icon: "filter_center_focus",
                 from: 0,
                 to: 8,
-                note: "The ring's colour is the accent, written from the palette."
+                note: ""
             }
         ]
 
@@ -128,6 +128,6 @@ ColumnLayout {
     }
 
     Note {
-        text: NiriWrite.included ? "niri reloads its config on write, so these apply as you drag." : "Add include \"zephyr.kdl\" to config.kdl — until then these change the shell but not niri."
+        text: NiriWrite.included ? "" : "Add include \"zephyr.kdl\" to config.kdl — until then niri ignores these."
     }
 }

@@ -24,35 +24,31 @@ Flickable {
         flick: root
     }
 
+    // No subtitles: every one of these named what its own label already said.
     readonly property var sources: [
         {
             key: "apps",
             label: "Apps",
-            sub: "Installed launchable applications",
             icon: "apps"
         },
         {
             key: "calculator",
             label: "Calculator",
-            sub: "Evaluate and copy typed expressions",
             icon: "calculate"
         },
         {
             key: "clipboard",
             label: "Clipboard",
-            sub: "Search copied text when you type",
             icon: "content_paste"
         },
         {
             key: "files",
             label: "Files",
-            sub: "Search selected personal folders",
             icon: "description"
         },
         {
             key: "windows",
             label: "Open windows",
-            sub: "Find a window by title or app and focus it",
             icon: "window"
         }
     ]
@@ -182,7 +178,6 @@ Flickable {
 
                 icon: source.modelData.icon
                 label: source.modelData.label
-                sub: source.modelData.sub
                 on: source.enabled
                 filled: false
                 last: source.index === root.sources.length - 1
@@ -204,7 +199,7 @@ Flickable {
         }
 
         Note {
-            text: root.filesAvailable ? "Search begins after two characters and only reads the folders enabled below." : "Enable Files above to search personal folders from the launcher."
+            text: root.filesAvailable ? "Begins after two characters." : "Turn on Files above."
         }
 
         GroupLabel {
@@ -225,7 +220,6 @@ Flickable {
 
                 icon: folder.modelData.icon
                 label: folder.modelData.label
-                sub: "Search this folder"
                 available: root.filesAvailable
                 on: folder.included
                 filled: false
@@ -246,7 +240,6 @@ Flickable {
         ListRow {
             icon: "folder_open"
             label: "Include folders in results"
-            sub: "Open a matching folder in the file manager"
             available: root.filesAvailable
             on: Settings.launcherFileIncludeFolders
             filled: false
@@ -264,7 +257,6 @@ Flickable {
         ListRow {
             icon: "visibility"
             label: "Search hidden files"
-            sub: "Off by default to keep private and cache paths out of results"
             available: root.filesAvailable
             on: Settings.launcherFileIncludeHidden
             filled: false
@@ -282,7 +274,6 @@ Flickable {
         ListRow {
             icon: "mop"
             label: "Exclude cache directories"
-            sub: "Skip .cache and Cache folders"
             available: root.filesAvailable
             on: Settings.launcherFileExcludeCaches
             filled: false
@@ -310,7 +301,7 @@ Flickable {
 
         Note {
             visible: root.filesAvailable
-            text: "Enter comma-separated extensions, then press Enter to apply them."
+            text: "Comma-separated. Enter to apply."
         }
 
         GroupLabel {
@@ -345,7 +336,6 @@ Flickable {
         ListRow {
             icon: "history"
             label: "Prefer recently opened files"
-            sub: "Break matching ties with files opened from the launcher"
             available: root.filesAvailable
             on: Settings.launcherFileRecentFirst
             filled: false
@@ -368,7 +358,6 @@ Flickable {
         ListRow {
             icon: "delete_sweep"
             label: "Reset launcher history"
-            sub: "Forget app and file usage that influences result order"
             danger: true
             filled: false
             onClicked: Launcher.clearUsageHistory()
@@ -396,7 +385,7 @@ Flickable {
         }
 
         Note {
-            text: "Turn on an app to hide it from launcher results. Search also finds apps that are already hidden so you can restore them."
+            text: "Search also finds apps already hidden."
         }
 
         GroupLabel {
@@ -438,13 +427,13 @@ Flickable {
         Note {
             visible: appSearch.text.trim() && root.matches.length === 0
             centered: true
-            text: "No installed app matches that search."
+            text: "No match"
         }
 
         Note {
             visible: !appSearch.text.trim() && root.hiddenApps.length === 0
             centered: true
-            text: "Nothing is hidden. Search for an app above to add it."
+            text: "Nothing hidden"
         }
 
         Item {

@@ -147,6 +147,6 @@ ColumnLayout {
     Note {
         visible: !root.anyAdjustable
         centered: true
-        text: G14.asusdAvailable ? "This machine exposes no adjustable limits" : "asusd is not responding"
+        text: G14.asusdAvailable ? "No adjustable limits" : "asusd is not responding"
     }
 }

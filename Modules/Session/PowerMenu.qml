@@ -158,7 +158,7 @@ PanelWindow {
             }
 
             Note {
-                text: "Suspend locks first in Laptop Mode. Esc closes."
+                text: "Esc closes."
             }
         }
     }

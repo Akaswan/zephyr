@@ -104,7 +104,7 @@ Card {
             }
 
             Note {
-                text: "Lower is warmer. Takes a moment to settle."
+                text: "Lower is warmer."
             }
         }
     }
@@ -127,10 +127,6 @@ Card {
                 current: Caffeine.active ? Caffeine.minutes : -1
                 onSelected: value => Caffeine.start(value)
             }
-
-            Note {
-                text: "Tap the tile itself to switch it off."
-            }
         }
     }
 
@@ -144,8 +140,7 @@ Card {
         filled: false
         last: NightLight.available
         icon: "info"
-        label: "No usable backlight found"
-        sub: "Nothing under /sys/class/backlight is attached to a panel"
+        label: "No usable backlight"
     }
 
     // The one case where a tile cannot act: wlsunset is not installed. Said with the fix
@@ -157,7 +152,7 @@ Card {
         filled: false
         last: true
         icon: "info"
-        label: "Night light needs wlsunset"
+        label: "Needs wlsunset"
         sub: "sudo pacman -S wlsunset"
     }
 }

@@ -397,12 +397,12 @@ ColumnLayout {
             anchors.centerIn: parent
             visible: root.outputs.length === 0
             centered: true
-            text: "niri reported no outputs"
+            text: "No outputs"
         }
     }
 
     Note {
-        text: "Drag freely. On release, the display docks to the nearest edge."
+        text: "Docks to the nearest edge on release."
     }
 
     // ---- the selected output ----
@@ -474,7 +474,6 @@ ColumnLayout {
         ListRow {
             icon: "sync"
             label: "Variable refresh rate"
-            sub: "Only useful if the panel supports it"
             on: (Settings.outputs[root.selected]?.vrr) === true
             filled: false
             onClicked: root.setOutput("vrr", (Settings.outputs[root.selected]?.vrr) !== true)
@@ -493,7 +492,6 @@ ColumnLayout {
             visible: !(root.current?.internal ?? true)
             icon: "desktop_access_disabled"
             label: "Disabled"
-            sub: "niri stops driving this output entirely"
             on: (Settings.outputs[root.selected]?.enabled) === false
             danger: true
             filled: false
@@ -519,7 +517,7 @@ ColumnLayout {
 
         Note {
             Layout.fillWidth: true
-            text: "Written to zephyr.kdl. Anything not set here stays as your config.kdl has it."
+            text: "Written to zephyr.kdl."
         }
 
         Chip {

@@ -232,7 +232,7 @@ PanelWindow {
                 Note {
                     Layout.fillWidth: true
                     visible: !NiriWrite.included
-                    text: "niri isn't including zephyr.kdl yet — add\ninclude \"zephyr.kdl\"\nto your config.kdl for the display, layout and input pages to take effect."
+                    text: "Add\ninclude \"zephyr.kdl\"\nto config.kdl for Displays, Layout and Input to take effect."
                 }
             }
 
