@@ -101,6 +101,13 @@ Item {
             Panels.togglePowerMenu();
         }
 
+        // Not a panel: this one drives the compositor. It is here rather than in a
+        // niri bind because the swap needs to name a workspace on a monitor that is
+        // not focused, and `niri msg action --reference` cannot (see Niri.send).
+        function swapWorkspaces(): void {
+            Niri.swapMonitorWorkspaces();
+        }
+
         function lock(): void {
             Lock.lock();
         }

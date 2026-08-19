@@ -11,13 +11,17 @@
  * Assets/templates/vscode-color-theme-dark.json uses:
  *
  *   background                 Panel    headerbar, sidebar, the window's own ground
- *   surface                    Card     views, dialogs, cards -- the content field
- *   surface_container          --       secondary chrome and alternating rows
- *   surface_container_high     Well     popovers, menus, entries
+ *   surface_dim                Card     secondary chrome and alternating rows
+ *   surface                    Well     views, dialogs, cards, entries -- the content
+ *                                       field, which is what the window is for
+ *   surface_container_high     Control  popovers and menus, floating above the content
  *   surface_container_highest  Control  buttons and the things that come toward you
  *
- * A Panel is DARKER than the Card on it -- the shell's ordering, and what makes a file
- * view sit *in* its window the way a card sits in the settings panel.
+ * A Panel is DARKER than the content field on it -- the shell's ordering, and what makes
+ * a file view sit *in* its window the way the settings page sits in its panel. `surface`
+ * is the Well and not the Card: it is the largest surface in the window, and on the Card
+ * rung it measured nine levels below the equivalent surface in the shell's own window,
+ * which is the whole of "opaque apps look grayed out". See apply_ground_ladder.
  *
  * Zephyr's own explicit rules are appended after this file (gtk-apps.css, via the gtk
  * target's `append_template`); the stock-Adwaita vocabulary lives there, because stock
@@ -52,12 +56,12 @@
 @define-color overview_fg_color {{colors.on_surface.default.hex}};
 
 /* One rung up: secondary chrome, and the ground under a view rather than the view. */
-@define-color secondary_sidebar_bg_color {{colors.surface_container.default.hex}};
+@define-color secondary_sidebar_bg_color {{colors.surface_dim.default.hex}};
 @define-color secondary_sidebar_fg_color {{colors.on_surface.default.hex}};
 @define-color secondary_sidebar_border_color {{colors.surface_container_high.default.hex}};
 @define-color secondary_sidebar_shade_color {{colors.surface_container_high.default.hex}};
 
-/* ---- Card: the content field ---------------------------------------------- */
+/* ---- Well: the content field ---------------------------------------------- */
 @define-color view_bg_color {{colors.surface.default.hex}};
 @define-color view_fg_color {{colors.on_surface.default.hex}};
 @define-color card_bg_color {{colors.surface.default.hex}};
@@ -68,7 +72,7 @@
 @define-color thumbnail_bg_color {{colors.surface.default.hex}};
 @define-color thumbnail_fg_color {{colors.on_surface.default.hex}};
 
-/* ---- Well: floats above the content --------------------------------------- */
+/* ---- Control: floats above the content --------------------------------------- */
 @define-color popover_bg_color {{colors.surface_container_high.default.hex}};
 @define-color popover_fg_color {{colors.on_surface.default.hex}};
 @define-color popover_shade_color {{colors.surface_container_highest.default.hex}};

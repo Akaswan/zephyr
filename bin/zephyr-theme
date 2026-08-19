@@ -39,6 +39,7 @@ import argparse
 import colorsys
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -579,6 +580,15 @@ def derive_missing_roles(colors: dict) -> None:
         mixed = _mix(colors["surface_container"], colors["surface"], 1.5)
         if mixed:
             colors["surface_container_lowest"] = mixed
+    # Both of these are named by the first-party GTK and VS Code templates -- surface_dim
+    # is their rung between the window's frame and its content field -- so a palette that
+    # omits one would render the literal placeholder into a theme file, which is the
+    # failure this function exists for. palette-gen emits surface_dim equal to
+    # `background`; the ladder is what separates them afterwards (see GROUND_RUNGS).
+    if not colors.get("surface_dim") and have("background"):
+        colors["surface_dim"] = colors["background"]
+    if not colors.get("surface_bright") and have("surface_container_highest"):
+        colors["surface_bright"] = colors["surface_container_highest"]
 
 
 # The dark tint (Config/Style.qml's `darkTint` / `ground`) is a user amount that pulls
@@ -802,63 +812,375 @@ def frost_ground(image: str, dim: float) -> str | None:
     return _hex([(lum + (c - lum) * 0.7) * scale for c in rgb])
 
 
-def ground_rungs(fills: list[str], behind: str) -> list[str]:
-    """panel, card, well, control -- composited the way Widgets/Surface.qml stacks them.
+# Which rung of the shell's stack each palette ground role stands for.
+#
+# This used to be an interpolation: the palette's own ground roles were sorted by
+# brightness, normalised, and read off the rung ramp by position. It was measurably
+# wrong, and it is the whole of "opaque apps still look grayed out".
+#
+# The measurement, dark, Atmospheric, tint 0.62, this wallpaper -- median level of
+# every pixel in a window, so it is the colour the window actually reads as:
+#
+#   the shell's own Settings window   49   (p25 46, p75 52)
+#   Thunar                            40   (p25 40, p75 40)
+#
+# Both windows are the same size in the same place. The shell's is a Panel with a
+# *Well* in it holding the page (Modules/Settings/SettingsWindow.qml:247); Thunar's
+# file view landed on `surface`, which the positional map put at 39 -- a whisker off
+# the Card rung -- because `surface` sits a quarter of the way up *this palette's*
+# spread. So the largest surface in every application window came out nine levels
+# below the largest surface in the shell's, and flat besides: Thunar's p25 and p75
+# are the same number, where the shell's window spans 36 to 58.
+#
+# An application's content field is a Well, not a Card. It is the thing the window is
+# *for* -- an editor canvas, a file list, a dialog body -- which is exactly what a Well
+# is (DESIGN.md §1.1: recessed, holds a value), and it is what the shell puts its own
+# page content in. So say that, by name, instead of letting the palette's distribution
+# decide it. Nothing here is interpolated any more: every role resolves to one rung,
+# and every rung is a surface Widgets/Surface.qml composites.
+#
+# The rungs, and the application vocabulary each one carries:
+#
+#   panel        window ground, title bar, headerbar, toolbar, activity/side bar,
+#                status bar
+#   card         the strip between the chrome and the content: a tab strip, an inactive
+#                tab, a column header, a disabled fill, a secondary sidebar
+#   well         the content field: editor, terminal, file view, list, dialog body,
+#                and the text entries beside them (a Field is a Well too)
+#   control      popovers and menus, hovered rows, hairlines, and what is drawn on top
+#                of the content field
+#   control_well the same control one layer in: buttons, checks, badges, focused rows
+#
+# The order is monotonic in the role names, which is not decoration: the templates this
+# repo does not own (qtct, kcolorscheme, zed, firefox) assume Material's ladder rises
+# with the name, and an inverted pair there is a window whose buttons are darker than
+# the field beside them. `background` sitting below `surface_dim` is the one deliberate
+# exception, and it predates this: `background` is the role every template uses for the
+# window's frame, and a Panel is darker than what sits on it (CLAUDE.md, GTK section).
+GROUND_RUNGS = {
+    "background": "panel",
+    "surface_container_lowest": "panel",
+    "surface_dim": "card",
+    "surface": "well",
+    "surface_container_low": "well",
+    "surface_variant": "well",
+    "surface_container": "control",
+    "surface_container_high": "control",
+    "outline_variant": "control",
+    "surface_container_highest": "control_well",
+    "surface_bright": "control_well",
+}
 
-    A well and a control both sit *in* a card, not on each other; the order here is the
-    scene graph's, not a linear ramp, and the four come out in ascending brightness
-    because that is the ordering every style is built on (CLAUDE.md, "Atmospheric
-    surface separation").
+
+# ---------------------------------------------------------------------------
+# The sixteen syntax colours.
+#
+# palette-gen builds these by hanging Everforest's soft red/green/yellow/purple off the
+# wallpaper -- and then puts the wallpaper's *primary* hue in the ANSI **blue** slot and
+# its secondary in **cyan**. On this machine that makes ANSI blue `#bb907f`, an orange,
+# and ANSI cyan a blue. Two consequences, and the second is the one that got reported:
+#
+#   A terminal renders ANSI blue as orange. `ls` paints directories tan.
+#   In an editor, blue is what carries types, numbers and properties -- so those, plus
+#   the UI accent, all came out the same tan. "I don't like some of these combos."
+#
+# Three more faults in the same set, all visible in a diff of an editor buffer:
+#
+#   `color8` (comments) is built at `hn - 92`, i.e. 92 degrees off the palette's neutral
+#     hue -- a green-grey (#78847d) against a blue-grey editor, a hue that appears
+#     nowhere else in the theme, at 3.4:1.
+#   `color15` (variables) is *brighter* than plain text, so a bare identifier shouts
+#     while the punctuation around it recedes.
+#   The set is even in neither lightness nor chroma, so which token shouts is decided by
+#     which hue it happens to have rather than by what it means.
+#
+# So rebuild it here, the same way derive_missing_roles repairs the Material roles:
+# palette-gen stays the upstream, this file owns what is wrong with its output.
+#
+# The rule is one line: **one lightness, one chroma, six hues.** A syntax colour's job is
+# to say what a token *is*, so weight has to be constant and hue has to be the only thing
+# that varies -- otherwise the eye ranks strings above types for no reason.
+#
+# In **OKLCh**, not CIE LCh, and that is not pedantry: at equal CIE chroma the cyan came
+# out visibly hotter than everything beside it (rendered and compared -- CIE Lab's hue
+# non-uniformity around cyan/blue is exactly what OKLab was built to fix). At equal OKLCh
+# chroma the six read as one family.
+#
+# Hues are FIXED and do not follow the wallpaper. The chrome carries the image; a syntax
+# colour carries meaning, and meaning must not drift from wallpaper to wallpaper -- nor
+# may ANSI blue stop being blue, which is where this started. What the palette does set
+# is the family's *chroma*: it tracks the accent's, a shade under it, so syntax never
+# out-shouts the one colour the UI spends deliberately.
+SYNTAX_HUES = {1: 25.0, 2: 145.0, 3: 90.0, 4: 260.0, 5: 330.0, 6: 195.0}
+
+# Contrast of the base six against the ground they are read on. 6:1 is comfortably past
+# AA and still short of the glare that makes a buffer tiring; the bright half lands near
+# 7.5:1 on its own.
+SYNTAX_CONTRAST = 6.0
+
+# What a comment is: plain text, mixed toward the ground until it reads as secondary.
+# 4.2:1 rather than 3.4:1, which is where the old green-grey sat.
+COMMENT_CONTRAST = 4.2
+
+
+def _srgb_to_linear(v: float) -> float:
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(v: float) -> float:
+    return 12.92 * v if v <= 0.0031308 else 1.055 * (v ** (1 / 2.4)) - 0.055
+
+
+def _luminance(hex_color: str) -> float:
+    rgb = (_rgb(hex_color) or ([0, 0, 0], ""))[0]
+    r, g, b = (_srgb_to_linear(c / 255.0) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(a: str, b: str) -> float:
+    la, lb = _luminance(a), _luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+
+
+def _oklch_of(hex_color: str) -> tuple[float, float, float]:
+    """A colour's OKLab lightness, chroma and hue. Ottosson's matrices, verbatim."""
+    rgb = (_rgb(hex_color) or ([0, 0, 0], ""))[0]
+    r, g, b = (_srgb_to_linear(c / 255.0) for c in rgb)
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = (v ** (1 / 3) if v > 0 else -((-v) ** (1 / 3)) for v in (l, m, s))
+    L = 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+    A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    B = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return L, math.hypot(A, B), math.degrees(math.atan2(B, A)) % 360
+
+
+def _oklch(L: float, C: float, H: float) -> str:
+    """OKLCh to sRGB, walking chroma down until the colour is in gamut."""
+    while True:
+        a = C * math.cos(math.radians(H))
+        b = C * math.sin(math.radians(H))
+        l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+        m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+        s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3
+        rgb = (4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+               -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+               -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s)
+        if C <= 0.001 or all(-0.0015 <= v <= 1.0015 for v in rgb):
+            return _hex([_linear_to_srgb(max(0.0, min(1.0, v))) * 255 for v in rgb])
+        C -= 0.002
+
+
+def _solve_lightness(C: float, H: float, ground: str, target: float) -> float:
+    """The OKLab lightness at which this hue hits `target` contrast on `ground`."""
+    lo, hi = 0.30, 0.98
+    for _ in range(48):
+        mid = (lo + hi) / 2
+        if _contrast(_oklch(mid, C, H), ground) < target:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def _mix_to_contrast(fg: str, ground: str, target: float) -> str:
+    """`fg` pulled toward `ground` until it reads at `target`. Hue survives; weight goes."""
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        mixed = _mix(fg, ground, mid) or fg
+        if _contrast(mixed, ground) > target:
+            lo = mid
+        else:
+            hi = mid
+    return _mix(fg, ground, (lo + hi) / 2) or fg
+
+
+def rebuild_dank16(palette: dict, ground: str | None = None) -> None:
+    """Replace the sixteen syntax colours with an even family. In place, dark only.
+
+    `ground` is what they will be read on -- the editor's own rung. Left out (the CLI
+    path, and the palette written to disk, which is deliberately untinted) it falls back
+    to the palette's `surface`, which is the same surface one step earlier.
+    """
+    colors = palette.get("colors", {}).get("dark", {})
+    d16 = palette.get("dank16")
+    if not colors or not d16:
+        return
+    bg = ground or colors.get("surface") or colors.get("background")
+    fg = colors.get("on_surface")
+    if not bg or not fg:
+        return
+
+    # The family's chroma follows the accent's, a shade under it. Clamped, because a
+    # wallpaper with no colour in it would otherwise hand back a grey syntax set and a
+    # very saturated one would hand back a garish one.
+    accent = colors.get("primary")
+    chroma = max(0.060, min(0.105, (_oklch_of(accent)[1] if accent else 0.10) * 0.85))
+
+    # One lightness for all six: the mean of what each hue needs to reach the target,
+    # so the family is even *and* the set as a whole sits where it was asked to.
+    lightness = sum(_solve_lightness(chroma, h, bg, SYNTAX_CONTRAST)
+                    for h in SYNTAX_HUES.values()) / len(SYNTAX_HUES)
+
+    def put(n: int, value: str) -> None:
+        d16.setdefault(f"color{n}", {})
+        d16[f"color{n}"]["dark"] = value
+
+    for n, hue in SYNTAX_HUES.items():
+        put(n, _oklch(lightness, chroma, hue))
+        # The bright half is the same hue lifted and slightly calmed -- a highlight of
+        # the colour below it, not a seventh hue.
+        put(n + 8, _oklch(min(0.93, lightness + 0.07), chroma * 0.85, hue))
+
+    # The neutrals. These DO follow the palette: they are text, and text belongs to the
+    # surface it sits on rather than to a fixed hue. `color0` is deliberately absent --
+    # ANSI black is a terminal's own frame, and apply_ground_ladder puts it on the panel
+    # rung for the reason recorded there.
+    put(7, fg)                                          # plain text
+    put(8, _mix_to_contrast(fg, bg, COMMENT_CONTRAST))  # comments, and dimmed anything
+    # `color15` must NOT be brighter than plain text -- a bare identifier is not more
+    # important than the punctuation around it. A hair lighter, for emphasis only.
+    put(15, _mix(fg, "#ffffff", 0.22) or fg)
+
+
+def _spread(rgb: list[float]) -> float:
+    """A colour's chroma as a fraction of its own level: (max - min) / mean.
+
+    Stands in for Lab chroma/L, and checked against it before being used here -- over the
+    ladder's range the two agree to within 2% (panel 0.306 in Lab, 0.194 here; well 0.169
+    / 0.108; both ratios 1.8). Cheap, and it keeps this file free of a colour-space
+    conversion it needs nowhere else.
+    """
+    m = sum(rgb) / 3.0
+    return 0.0 if m <= 0 else (max(rgb) - min(rgb)) / m
+
+
+def _resaturate(hex_color: str, target: float) -> str:
+    """Scale a colour's chroma about its own mean channel until its `_spread` is `target`.
+
+    Level is untouched -- the deviations are scaled, not the mean -- so this moves
+    saturation and nothing else.
+    """
+    rgb = _rgb(hex_color)
+    if rgb is None:
+        return hex_color
+    channels, suffix = rgb
+    current = _spread(channels)
+    if current <= 0 or target <= 0:
+        return hex_color
+    m = sum(channels) / 3.0
+    k = min(4.0, target / current)
+    return _hex([m + (c - m) * k for c in channels], suffix)
+
+
+# Saturation does not survive the climb, and an opaque window is where that shows.
+#
+# `Config/Style.qml`'s `shade` steps toward white by adding the SAME amount to all three
+# channels, which flattens the ratio between them -- and on a near-neutral surface that
+# ratio is the only thing carrying the palette's hue. So each fill is less saturated than
+# the one below it: measured C/L, panelFill 0.63 -> cardFill 0.21 -> wellFill 0.14 ->
+# controlFill 0.11. The shell gets away with it because its surfaces are translucent and
+# the frosted wallpaper under them keeps putting colour back, and because a Well there is
+# a small inset rather than a whole window. An application has no wallpaper under it, so
+# it inherits the bleach at full strength across the largest surface it owns.
+#
+# Measured, dark, Atmospheric, tint 0.62, on the same two windows as GROUND_RUNGS -- Lab
+# chroma over lightness, which is the number the eye is reading:
+#
+#                     the shell        VS Code    verdict
+#   panel / chrome    0.39 - 0.75      0.375      matches
+#   card  / tab strip 0.18 - 0.29      0.269      matches
+#   well  / editor    0.22 - 0.30      0.167      45% short -- and it is 77% of the window
+#
+# Only the well is wrong, and it is the one the eye spends its time on: "it's like really
+# gray". The frost is NOT the lever -- the wallpaper is 10% of a card and 3% of a well, so
+# even tripling the frost's chroma only takes the well from 0.169 to 0.186 (checked). The
+# bleach is in the fill.
+#
+# So hold the saturation of the panel rung all the way up. The panel is the right anchor
+# because it is the one rung the shell and an application already agree on exactly, and
+# because holding it is precisely the inverse of `shade`'s defect. It lands where the
+# shell measures: the well comes out at 0.19 on this measure against the shell's own wells
+# at 0.13-0.24 (mean 0.17).
+#
+# This is NOT a licence to re-saturate freely, and the failure it must not reproduce is
+# recorded above: `_relight` preserved a colour's channel *ratio*, which amplifies chroma
+# in proportion to level, and VS Code came out a navy slab at B-R 13 on a level-43 ground
+# (0.30 on this measure). Anchoring on the panel gives 0.19 -- the shell's own figure --
+# and never rises above it. Do not anchor on the base or on the palette.
+def resaturate_rungs(rungs: dict) -> dict:
+    """Give every rung above the panel the panel's own saturation."""
+    target = _spread((_rgb(rungs["panel"]) or ([0, 0, 0], ""))[0])
+    if target <= 0:
+        return rungs
+    return {name: value if name == "panel" else _resaturate(value, target)
+            for name, value in rungs.items()}
+
+
+def ground_rungs(fills: list[str], behind: str) -> dict:
+    """The shell's stack, composited the way Widgets/Surface.qml stacks it.
+
+    A well and a control both sit *in* a card, not on each other, and a control sits in
+    a well as often as in a card (a chip in the Hub's stat tiles, the Segmented row in
+    the settings well) -- so the order here is the scene graph's, not a linear ramp. They
+    come out in ascending brightness because that is the ordering every style is built on
+    (CLAUDE.md, "Atmospheric surface separation").
     """
     panel = _over(fills[0], behind)
     card = _over(fills[1], panel)
-    return [panel, card, _over(fills[2], card), _over(fills[3], card)]
+    well = _over(fills[2], card)
+    return {
+        "panel": panel,
+        "card": card,
+        "well": well,
+        "control": _over(fills[3], card),
+        "control_well": _over(fills[3], well),
+    }
 
 
-def _rung_at(rungs: list[str], t: float) -> str:
-    """The ladder read as a continuous ramp, so a palette with more rungs than four fits."""
-    t = max(0.0, min(1.0, t)) * (len(rungs) - 1)
-    i = min(int(t), len(rungs) - 2)
-    return _mix(rungs[i], rungs[i + 1], t - i) or rungs[i]
-
-
-def apply_ground_ladder(palette: dict, rungs: list[str]) -> None:
+def apply_ground_ladder(palette: dict, rungs: dict) -> None:
     """Rebuild the dark palette's grounds out of the shell's own composited surfaces."""
     colors = palette.get("colors", {}).get("dark", {})
-    present = [r for r in GROUND_LADDER if colors.get(r)]
-    if not present:
+    if not colors:
         return
-    means = {r: _mean(colors[r]) for r in present}
-    lo, hi = min(means.values()), max(means.values())
-    span = hi - lo
 
-    def at(value: str) -> str:
-        return _rung_at(rungs, 0.0 if span <= 0 else (_mean(value) - lo) / span)
+    def at(role: str) -> str:
+        return rungs[GROUND_RUNGS[role]]
 
     # The containers are read against the ladder *before* it is rewritten, so they move
     # with it by the same proportion. They keep their own hue -- an accent container is
     # read against its text, not against the ramp -- so they are relit rather than
     # replaced, which is the one place `_relight`'s ratio-preserving lift is right.
     base = colors.get("surface_container") or colors.get("surface") or colors.get("background")
-    factor = (_mean(ground_card(rungs)) / _mean(base)) if base and _mean(base) else 1.0
+    factor = (_mean(ground_window(rungs)) / _mean(base)) if base and _mean(base) else 1.0
 
-    for role in present:
-        colors[role] = at(colors[role])
+    for role in GROUND_RUNGS:
+        if colors.get(role):
+            colors[role] = at(role)
 
     for role in GROUND_TINTED:
         if colors.get(role):
             colors[role] = _relight(colors[role], _mean(colors[role]) * factor)
 
-    # The ANSI black a terminal draws on: it sits on the ladder like any other ground,
-    # or a tinted terminal grows a light bar wherever colour 0 is used.
+    # The ANSI black a terminal draws on. It is the *frame* of a terminal window rather
+    # than its content field -- colour 0 is what a prompt or a status line paints on -- so
+    # it travels with the panel rung, or a tinted terminal grows a light bar wherever
+    # colour 0 is used.
     black = palette.get("dank16", {}).get("color0", {})
     if black.get("dark"):
-        black["dark"] = at(black["dark"])
+        black["dark"] = rungs["panel"]
 
 
-def ground_card(rungs: list[str]) -> str:
-    """The rung an opaque application window stands in for: a card, not the ground."""
-    return rungs[1] if len(rungs) > 1 else rungs[0]
+def ground_window(rungs: dict) -> str:
+    """The rung an opaque application window reads as: its content field, so the well.
+
+    Used for the accent containers' relight, which is why it matters that this is the
+    *largest* surface in a window rather than its ground -- a selection background is
+    read against the field it is drawn in.
+    """
+    return rungs["well"]
 
 
 def palette_for_targets(palette: dict, tint: float, lift: float,
@@ -878,10 +1200,15 @@ def palette_for_targets(palette: dict, tint: float, lift: float,
             # No frost (Architectural) or no readable wallpaper: a near-opaque panel is
             # sitting on the palette's own ground, which is the honest fallback.
             behind = _shade(dark.get("background") or dark.get("surface") or "#000000", -max(0.0, min(1.0, tint)))
-        apply_ground_ladder(out, ground_rungs(fills, behind))
+        rungs = resaturate_rungs(ground_rungs(fills, behind))
+        apply_ground_ladder(out, rungs)
+        # After the ladder, so the syntax set is solved against the ground it will
+        # actually be read on -- the editor's rung, not the palette's own surface.
+        rebuild_dank16(out, ground_window(rungs))
         return out
 
     apply_dark_tint(out, tint, lift)
+    rebuild_dank16(out)
     return out
 
 
@@ -1112,10 +1439,18 @@ def render_targets(palette: dict, mode: str, targets: list[str], image: str, rad
 # ---------------------------------------------------------------------------
 def build(args) -> dict:
     if args.accent:
-        return palette_from_accent(args.accent)
-    if not args.image:
+        result = palette_from_accent(args.accent)
+    elif not args.image:
         raise SystemExit("need --image or --accent")
-    return palette_from_image(args.image, args.algo, args.primary_hue)
+    else:
+        result = palette_from_image(args.image, args.algo, args.primary_hue)
+    # The corrected syntax set goes to disk as well as to the templates. Services/Colors
+    # reads `dank16` through `ansi()` -- Theme.good / warn / warm are ANSI 2, 3 and 11 --
+    # so leaving the repair in the template path only would give the shell one green and
+    # every application another. Solved against the palette's own `surface` here, because
+    # the file on disk is deliberately untinted and there is no shell ground to ask.
+    rebuild_dank16(result)
+    return result
 
 
 def main() -> None:

@@ -87,12 +87,19 @@ ColumnLayout {
                         return dev.modelData.paired ? "Connect" : "Pair";
                     }
                     onClicked: {
-                        if (dev.modelData.connected)
+                        if (dev.modelData.connected) {
                             dev.modelData.disconnect();
-                        else if (dev.modelData.paired)
-                            dev.modelData.connect();
-                        else
-                            dev.modelData.pair();
+                        } else {
+                            // Trusted so the device can reconnect on its own later without
+                            // the agent having to authorize its profiles again -- including
+                            // on a session where the shell (and so Services/BtAgent) is not
+                            // running. It is not what makes pairing work: that is the agent.
+                            dev.modelData.trusted = true;
+                            if (dev.modelData.paired)
+                                dev.modelData.connect();
+                            else
+                                dev.modelData.pair();
+                        }
                     }
                 },
                 IconButton {

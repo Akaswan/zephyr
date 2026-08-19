@@ -58,6 +58,12 @@ ShellRoot {
         // settings page, both of which are destroyed when closed -- so on a session where
         // neither was opened, nothing would notice the barrel coming out.
         PowerSource.arm();
+
+        // The BlueZ pairing agent. Nothing reads BtAgent at all -- its whole job is to
+        // hold a subprocess for the session -- so this call is the only thing that brings
+        // it into existence. Without it nothing on the system answers bluetoothd's
+        // pairing requests and the Hub cannot pair a device at all; see Services/BtAgent.qml.
+        BtAgent.arm();
     }
 
     // ---- per-output ------------------------------------------------------

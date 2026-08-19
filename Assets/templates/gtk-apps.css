@@ -14,18 +14,22 @@
  *
  *   background                 Panel    window ground, headerbar, places sidebar,
  *                                       a dialog's action strip
- *   surface                    Card     the file view, list and treeview content,
- *                                       a dialog's body
- *   surface_container          --       column headers, disabled controls
- *   surface_container_high     Well     entries, popovers, menus, hovered rows,
- *                                       and every hairline
- *   surface_container_highest  Control  buttons, checks, and popover borders
+ *   surface_dim                Card     column headers, disabled fills, secondary chrome
+ *   surface                    Well     the content field: file view, list, treeview,
+ *                                       a dialog's body, and the entries beside them
+ *   surface_container_high     Control  popovers, menus, hovered rows, every hairline
+ *   surface_container_highest  Control  buttons, checks, popover borders -- one layer in
  *
- * These used to sit on three adjacent rungs, which is why a Thunar window read as one
- * flat colour from the shortcuts pane to the far edge of the file list. Two rules that
- * follow from the split and are easy to undo by accident: a Panel is DARKER than the
- * Card on it, and a button must not share a fill with the entry beside it (DESIGN.md
- * §6 -- the control/well pair separates on fill).
+ * `surface` is the Well and not the Card, and that is the correction that made this
+ * work. Measured median level over every pixel of a window, dark, Atmospheric, tint
+ * 0.62: the shell's own Settings window 49, Thunar 40 -- because the shell puts its page
+ * content in a Well and Thunar's file view had landed on the Card rung. A file view is
+ * what the window is *for*, which is what a Well is. See apply_ground_ladder.
+ *
+ * Two rules that follow and are easy to undo by accident: a Panel is DARKER than the
+ * content field on it, and a button must not share a fill with the entry beside it
+ * (DESIGN.md §6 -- the control/well pair separates on fill), which is why the entries
+ * are on `surface` with the field they belong to and the buttons two rungs above them.
  *
  * Two things live here:
  *
@@ -72,7 +76,9 @@
 @define-color text_view_bg {{colors.surface.default.hex}};
 @define-color content_view_bg {{colors.surface.default.hex}};
 
-@define-color insensitive_bg_color {{colors.surface_container.default.hex}};
+/* Recessed, so one rung *below* the content field -- `surface_container` is above it
+ * now and a raised disabled control reads as an enabled one. */
+@define-color insensitive_bg_color {{colors.surface_dim.default.hex}};
 /* `outline`, not `on_surface_variant`: palette-gen emits on_surface_variant equal to
  * on_surface, so using it for a disabled label would dim nothing at all. */
 @define-color insensitive_fg_color {{colors.outline.default.hex}};
@@ -353,10 +359,22 @@ iconview.view:selected:focus,
   background-color: {{colors.primary_container.default.hex}};
 }
 
-/* Well: holds a value, or floats above the content. */
+/* Well: a field that holds a value. It takes the same rung as the file view beside it,
+ * which is the point -- both are content, and an entry in a headerbar is then a recessed
+ * field on chrome rather than a chip floating on it. Split from the popovers below so
+ * the buttons in a toolbar cannot end up sharing a fill with the entry between them. */
 entry,
 spinbutton,
-notebook > stack,
+notebook > stack {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.surface.default.hex}};
+  background-image: none;
+  border-color: {{colors.surface_container_high.default.hex}};
+  text-shadow: none;
+  box-shadow: none;
+}
+
+/* Floats above the content field, so one rung up from it. */
 popover.background,
 popover contents,
 menu,
@@ -403,7 +421,7 @@ combobox button:disabled,
 entry:disabled,
 spinbutton:disabled {
   color: {{colors.outline.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  background-color: {{colors.surface_dim.default.hex}};
   background-image: none;
   border-color: {{colors.surface_container_high.default.hex}};
 }

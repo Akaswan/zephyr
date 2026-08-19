@@ -119,6 +119,7 @@ Card {
 
     Expander {
         expanded: root.powerExpanded
+        plate: false
 
         sourceComponent: SessionGrid {
             onActionTaken: root.powerExpanded = false

@@ -92,33 +92,39 @@ DropPanel {
                 Layout.fillHeight: true
                 implicitHeight: 300
 
-                Well {
+                // Surface directly, not Widgets/Well: a Well anchors its inner column
+                // left/right/top only, so it sizes to content and a Layout.fillHeight
+                // child of one is silently ignored (CLAUDE.md quirk 1). That left the
+                // list at its 280px implicit height inside a taller well -- clipped
+                // mid-row, with dead space under it that looked like more list. A list
+                // that has to take the panel's leftover height owns its own geometry,
+                // the same way ProcessCard's table does.
+                Surface {
                     anchors.fill: parent
-                    pad: 4
+                    role: Surface.Role.Well
+                }
 
-                    ListView {
-                        id: historyList
+                ListView {
+                    id: historyList
 
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        implicitHeight: 280
+                    anchors.fill: parent
+                    anchors.margins: 4
 
-                        clip: true
+                    clip: true
 
-                        WheelBoost {
-                            flick: historyList
-                        }
+                    WheelBoost {
+                        flick: historyList
+                    }
 
-                        spacing: 2
-                        model: Notifs.history
-                        boundsBehavior: Flickable.StopAtBounds
+                    spacing: 2
+                    model: Notifs.history
+                    boundsBehavior: Flickable.StopAtBounds
 
-                        delegate: NotifRow {
-                            required property var modelData
+                    delegate: NotifRow {
+                        required property var modelData
 
-                            width: ListView.view.width
-                            entry: modelData
-                        }
+                        width: ListView.view.width
+                        entry: modelData
                     }
                 }
 

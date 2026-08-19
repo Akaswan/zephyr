@@ -3,7 +3,8 @@ pragma Singleton
 import QtQuick
 import Quickshell
 
-// Lock, log out, suspend, hibernate, reboot, power off -- and restart the shell.
+// Lock, log out, suspend, hibernate, reboot, power off -- and restart the shell or
+// the session.
 // SPEC §4.8.
 //
 // Plain systemd and niri calls; nothing here depends on any other shell being
@@ -63,6 +64,18 @@ Singleton {
             label: "Restart shell",
             icon: "refresh",
             fn: () => root.restartShell(),
+            confirm: true
+        },
+        {
+            // The heavier restart, already reachable from the dGPU toggle. Listing it
+            // beside the shell one is also what keeps both grids at two full rows of
+            // four -- seven buttons in a four-column grid leaves a hole that reads as
+            // a button that failed to load.
+            id: "restart-session",
+            label: "Restart session",
+            icon: "autorenew",
+            fn: () => root.restartSession(),
+            danger: true,
             confirm: true
         }
     ]

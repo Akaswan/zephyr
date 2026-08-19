@@ -174,6 +174,26 @@ Singleton {
 
     readonly property bool powerSourceMemory: root.data.powerSourceMemory ?? true
 
+    // The dGPU clock floor -- read by `bin/zephyr-gpu-clock`, which is a root
+    // systemd unit and parses this file directly rather than being told. That is
+    // why the block is flat and typed loosely: the QML side and a Python parser
+    // both have to agree about it. `Services/GpuClock.qml` is the shell's half.
+    //
+    // The two frequencies are settings and not sliders. The memory clock is
+    // discrete on this card (405/810/6001/7001/8001) so a groove would offer four
+    // values out of five that -lmc refuses, and the pair was chosen together --
+    // high enough to render an animation from cold, low enough not to fight the
+    // TGP limit. The panel toggle is the control that earns a place; these are the
+    // numbers behind it. zephyr-gpu-clock snaps the memory value to the nearest
+    // supported one, so editing them here cannot produce a floor that never applies.
+    readonly property var gpuClockFloor: Object.assign({}, root.defaultGpuClockFloor, root.data.gpuClockFloor ?? ({}))
+
+    readonly property var defaultGpuClockFloor: ({
+            enabled: true,
+            smMhz: 900,
+            memMhz: 7001
+        })
+
     // Input (SPEC §4.17 -> niri `input`)
     readonly property real mouseSpeed: root.data.mouseSpeed ?? 0
     readonly property string mouseAccel: root.data.mouseAccel ?? "adaptive"

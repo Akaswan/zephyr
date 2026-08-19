@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""BlueZ pairing agent for Zephyr.
+
+Quickshell's Bluetooth binding talks to BlueZ but registers no org.bluez.Agent1,
+and it cannot: Quickshell exports no D-Bus objects of its own (the same limit that
+makes Services/Idle.qml shell out to `gdbus monitor` rather than bind login1). With
+no agent registered anywhere on the system bus, bluetoothd has nobody to ask about
+a pairing, so:
+
+  - a device needing confirmation or a PIN is refused outright
+    ("Authentication Rejected" / "Authentication Failed" in qs log), and
+  - a device that does pair via Just Works pairs *unauthenticated* -- it comes up
+    `Paired: yes, Bonded: no`, no link key is persisted, and bluetoothd drops the
+    device again seconds later. That is the "connected for a sec then unpairs"
+    report, and it is why pairing the same device from `bluetoothctl` works: that
+    tool quietly registers an agent of its own on startup.
+
+AuthorizeService is the other half. Without it bluetoothd denies the audio profile
+on an untrusted device, which is the
+`profiles/audio/avdtp.c:avdtp_connect_cb() ... Permission denied (13)` that a
+headset connect used to log right before the link went away.
+
+Everything is auto-accepted. This is a single-user laptop shell: a pairing request
+only exists because someone just pressed Pair in the Hub, and there is no surface
+to prompt on. KeyboardDisplay is claimed rather than NoInputNoOutput deliberately
+-- NoInputNoOutput forces Just Works, which is exactly the unauthenticated pairing
+that fails to bond above.
+"""
+
+import sys
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+BLUEZ = "org.bluez"
+AGENT_IFACE = "org.bluez.Agent1"
+AGENT_PATH = "/org/zephyr/btagent"
+
+# See the module docstring: NoInputNoOutput would force unauthenticated Just Works.
+CAPABILITY = "KeyboardDisplay"
+
+# For a headset that still wants a legacy PIN. Both of the usual ones are tried by
+# the device itself; BlueZ only asks us once, so this is the common one.
+DEFAULT_PIN = "0000"
+
+
+def log(msg):
+    # Unbuffered: this runs as a Quickshell child process and its stderr is read
+    # through `qs log`, where a block-buffered line arrives long after it mattered.
+    print(f"zephyr-bt-agent: {msg}", file=sys.stderr, flush=True)
+
+
+class Agent(dbus.service.Object):
+    @dbus.service.method(AGENT_IFACE, in_signature="", out_signature="")
+    def Release(self):
+        log("released by bluetoothd")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="os", out_signature="")
+    def AuthorizeService(self, device, uuid):
+        log(f"authorize service {uuid} for {device}")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="s")
+    def RequestPinCode(self, device):
+        log(f"pin requested for {device}")
+        return DEFAULT_PIN
+
+    @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="u")
+    def RequestPasskey(self, device):
+        log(f"passkey requested for {device}")
+        return dbus.UInt32(0)
+
+    @dbus.service.method(AGENT_IFACE, in_signature="ouq", out_signature="")
+    def DisplayPasskey(self, device, passkey, entered):
+        log(f"passkey {passkey:06} ({entered} entered) for {device}")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="os", out_signature="")
+    def DisplayPinCode(self, device, pincode):
+        log(f"pin {pincode} for {device}")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="ou", out_signature="")
+    def RequestConfirmation(self, device, passkey):
+        log(f"confirming passkey {passkey:06} for {device}")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="o", out_signature="")
+    def RequestAuthorization(self, device):
+        log(f"authorizing {device}")
+
+    @dbus.service.method(AGENT_IFACE, in_signature="", out_signature="")
+    def Cancel(self):
+        log("request cancelled")
+
+
+def register(bus):
+    """Register with whatever bluetoothd is on the bus right now.
+
+    Returns True once ours is the default agent. A failure here is not fatal: it
+    usually means bluetoothd has not claimed the name yet, or that something else
+    (an open `bluetoothctl`) holds the default agent -- both resolve on their own,
+    so the caller retries rather than exiting.
+    """
+    try:
+        manager = dbus.Interface(bus.get_object(BLUEZ, "/org/bluez"),
+                                 "org.bluez.AgentManager1")
+        manager.RegisterAgent(AGENT_PATH, CAPABILITY)
+        manager.RequestDefaultAgent(AGENT_PATH)
+    except dbus.DBusException as exc:
+        log(f"not registered yet: {exc.get_dbus_name()}")
+        return False
+
+    log(f"registered as default agent ({CAPABILITY})")
+    return True
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    Agent(bus, AGENT_PATH)
+
+    state = {"registered": register(bus)}
+
+    def retry():
+        if state["registered"]:
+            return False
+        state["registered"] = register(bus)
+        return not state["registered"]
+
+    if not state["registered"]:
+        GLib.timeout_add_seconds(2, retry)
+
+    # bluetoothd forgets every agent when it restarts, and nothing re-offers ours.
+    # Same re-arm the nvim colourscheme reload needs for the same reason: the watch
+    # is dropped by the thing being replaced, not by us.
+    def owner_changed(name, old, new):
+        if name != BLUEZ:
+            return
+        if new:
+            log("bluetoothd appeared, re-registering")
+            state["registered"] = register(bus)
+            if not state["registered"]:
+                GLib.timeout_add_seconds(2, retry)
+        else:
+            log("bluetoothd went away")
+            state["registered"] = False
+
+    bus.add_signal_receiver(owner_changed,
+                            dbus_interface="org.freedesktop.DBus",
+                            signal_name="NameOwnerChanged",
+                            arg0=BLUEZ)
+
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

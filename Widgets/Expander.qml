@@ -18,7 +18,16 @@ Item {
 
     property bool expanded: false
     property Component sourceComponent: null
-    property int pad: Theme.padWell
+
+    // No plate at all, for an expander that unfolds a group of *controls* rather than a
+    // value: the Hub's session grid is eight buttons, and a plate behind them is a fill
+    // layer nothing else on that card has. Panel -> Card -> Well -> Control is one step
+    // denser than the Panel -> Card -> Control every tile beside it stacks, which reads as
+    // that one region being greyer and less translucent than the rest of the panel. With
+    // it off the buttons sit on the card exactly as the tiles do, so the pad goes too --
+    // the card's own spacing is the gap.
+    property bool plate: true
+    property int pad: root.plate ? Theme.padWell : 0
 
     // A Well is right for nearly every expander in the shell, because nearly every one of
     // them sits inside a Card and holds a value: a volume list, a lighting effect, a fan
@@ -51,6 +60,7 @@ Item {
     Surface {
         anchors.fill: parent
         role: root.role
+        visible: root.plate
     }
 
     Loader {

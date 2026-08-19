@@ -1025,6 +1025,218 @@ layout as `SettingsWindow.qml`, a dark rail beside a lighter content field, so i
 same ladder. There is no light counterpart; `light_template` still resolves to the DMS one
 and the ground ladder is dark-mode only.
 
+## An application's content field is a Well, not a Card
+
+"Although they may be the right shade in theory, the colour scheme isn't sampling how it
+would look combined with the background… so it looks grayed out." The reading that
+suggests — that the app palette never gets composited with the wallpaper — is not what was
+wrong; measure it before changing it, because the composite is right and the *mapping*
+was not.
+
+**What is right, and do not go looking for a bug in it.** `frost_ground` + `ground_rungs`
+reproduce the live shell to within a few levels. Checked at five points on one screenshot
+by blurring the displayed wallpaper (`magick wp -resize <output>^ -gravity center -extent
+<output> -blur 0x24`), sampling it under each surface and compositing by hand: the Hub's
+panel gutter predicted 35 and measured 35, its card 42/41, a stat Well 50/50. Nor is the
+global wallpaper mean the culprit for the *level* — per-tile card rungs over the whole
+image run 35–45 with a mean of 40.7, which is where a single mean puts it. Chroma is the
+one thing a global mean genuinely loses (its own chroma is 3.8 where a typical local
+sample's is 8.9, i.e. it *is* greyer) but the wallpaper is only 24% of a panel and 10% of
+a card, so restoring it moves an application's ground by one or two levels. It is not the
+complaint and it is not worth the code.
+
+**What was wrong is which rung the largest surface in a window landed on.** Take the
+median level of every pixel in a window — that is the colour the window reads as:
+
+| | median | p25 | p75 |
+| --- | --- | --- | --- |
+| the shell's own Settings window | 49 | 46 | 52 |
+| Thunar | 40 | 40 | 40 |
+
+Same size, same place on screen. `SettingsWindow.qml:247` puts the page in a **`Well`**;
+Thunar's file view was on `surface`, which the ladder placed at 39 — a whisker off the
+Card rung. So every application window came out nine levels below the shell's *and* flat
+besides: Thunar's p25 and p75 are the same number where the shell's window spans 36 to 58.
+
+The cause was `apply_ground_ladder` **interpolating**: it sorted the palette's ground
+roles by brightness, normalised, and read the rung ramp by position. `surface` sits a
+quarter of the way up *this* palette's spread, so it landed just under the Card — by
+arithmetic accident, not because anything decided a content field was a Card. The
+templates documented `surface` = Card and the ladder honoured that; the mapping itself
+was the error.
+
+- `GROUND_RUNGS` is the fix: an explicit role → rung table, nothing interpolated. An
+  application's content field is a **Well** — it is what the window is *for* (an editor
+  canvas, a file list, a dialog body), which is DESIGN.md §1.1's Well, and it is what the
+  shell puts its own page content in.
+- `ground_rungs` returns five now, not four, and the fifth is a real stack: `control_well`
+  is a control one layer in (`controlFill over well` — a chip in a Hub stat tile, the
+  Segmented row in the settings well). Buttons need to clear the entries beside them by
+  more than the 3 levels that `control over card` leaves, and DESIGN.md §6 says so.
+- The rungs, dark / Atmospheric / tint 0.62 / sep 0.95, this wallpaper: panel `#212229`
+  (36) → card `#26272d` (41) → well `#303136` (50) → control `#35363b` (55) →
+  control_well `#393a3f` (59). Measured on a live Thunar afterwards: sidebar and status
+  bar `#212229`, file view `#303136`, column header `#35363b`, buttons `#393a3f`, and the
+  window's median went 40 → 50 against a Settings window measuring 46–50 depending on
+  what wallpaper it is over.
+- **The table is monotonic in the role names and has to stay that way.** The templates
+  this repo does not own (qtct, kcolorscheme, zed, firefox) assume Material's ladder rises
+  with the name, and an inverted pair there is a window whose buttons are darker than the
+  field beside them. `background` below `surface_dim` is the one deliberate exception and
+  it predates this: `background` is what every template uses for the window's *frame*.
+- `surface_dim` is the card rung, which is what gives the first-party templates a step
+  between the frame and the content field (a tab strip, an inactive tab, a column header,
+  a disabled fill). `derive_missing_roles` now fills it and `surface_bright`, because a
+  role a template names and the palette omits renders as the literal placeholder.
+- `ground_window()` (was `ground_card()`) returns the **well**, and it is what the accent
+  containers are relit against. A selection background is read against the field it is
+  drawn in, so it follows the largest surface in the window rather than its ground.
+- The three first-party templates moved with it. `surface` is now their Well: in
+  `gtk-apps.css` the **entries** joined the file view on it, split out of the popover rule
+  they used to share, so a toolbar's buttons (`surface_container_highest`) clear the entry
+  between them by 9 levels instead of 3. Disabled fills went to `surface_dim` — with
+  `surface_container` now *above* the content field, a raised disabled control reads as an
+  enabled one. In the VS Code template the tab strip, inactive tabs, sticky-scroll headers
+  and a peeked editor went to `surface_dim`; what is drawn *on* the editor (line highlight,
+  folded ranges, indent guides) stayed on `surface_container`.
+- kitty and nvim were deliberately left on `background`, so a terminal is still the panel
+  rung and nvim's buffer still agrees with the terminal around it.
+- Re-checking this is one grep, not a screenshot — and **VS Code needs
+  `Developer: Reload Window`** once, for the caching reason recorded above:
+
+```bash
+grep -E "window_bg_color|view_bg_color" ~/.config/gtk-3.0/gtk.css
+grep -E '"editor.background"|"sideBar.background"' \
+  ~/.vscode/extensions/zephyr.zephyr-theme-1.0.0/themes/zephyr-color-theme.json
+```
+
+### …and it has to keep its saturation on the way up
+
+Putting the content field on the right rung fixed its *level* and left it grey: "I'm
+looking specifically at vscode rn, and it's like really gray." Measured, dark,
+Atmospheric, tint 0.62, on the two windows above — Lab chroma over lightness, which is
+what the eye is reading:
+
+| | the shell | VS Code | verdict |
+| --- | --- | --- | --- |
+| panel / chrome | 0.39–0.75 | 0.375 | matches |
+| card / tab strip | 0.18–0.29 | 0.269 | matches |
+| **well / editor** | **0.22–0.30** | **0.167** | 45% short — and it is 77% of the window |
+
+**Only the well was wrong, and it is the rung the eye spends its time on.** `shade` steps
+toward white by adding the same amount to all three channels, which flattens the ratio
+that carries the palette's hue — so each fill is less saturated than the one below it
+(C/L: panelFill 0.63 → cardFill 0.21 → wellFill 0.14 → controlFill 0.11). The shell gets
+away with it because its surfaces are translucent and the frosted wallpaper under them
+keeps putting colour back, and because a Well there is a small inset rather than a whole
+window. An opaque window inherits the bleach at full strength across its largest surface.
+
+- **The frost is not the lever, and this is worth not re-deriving.** The wallpaper is 10%
+  of a card and 3.4% of a well, so even tripling the frost's chroma only moves the well
+  from 0.169 to 0.186 (checked at 1.0/1.5/2.0/2.5/3.0×). The global wallpaper mean *is*
+  greyer than any local region — its own chroma is 3.8 where a typical local sample's is
+  8.9 — but it cannot reach the rung that needs it. The bleach is in the fill.
+- `resaturate_rungs()` holds the **panel rung's** saturation all the way up. The panel is
+  the right anchor for two reasons: it is the one rung the shell and an application
+  already agree on exactly, and holding it is precisely the inverse of `shade`'s defect.
+  It lands where the shell measures — the well comes out at 0.19 on `_spread`'s measure
+  against the shell's own wells at 0.13–0.24 (mean 0.17).
+- `_spread(rgb)` is `(max − min) / mean`, standing in for Lab chroma/L. Checked against
+  the real thing first: over the ladder's range the two agree to within 2% (panel 0.306
+  Lab / 0.194 spread, well 0.169 / 0.108 — both ratios 1.8). That keeps a colour-space
+  conversion out of a file that needs one nowhere else.
+- **The failure this must not reproduce is two sections up.** `_relight` preserved a
+  colour's channel *ratio*, so it amplified chroma in proportion to level and VS Code came
+  out a navy slab — B−R 13 on a level-43 ground, 0.30 on `_spread`'s measure. Anchoring on
+  the panel gives 0.19, the shell's own figure, and by construction never exceeds it. Do
+  not anchor on `base` or on the palette: `base` is 0.63 and would put the well at 0.63.
+- Only the rungs are re-saturated, so `background` — and therefore kitty and nvim — does
+  not move. Contrast was re-checked after: `on_surface` on the new content field is
+  7.5:1, `outline` (disabled text) 3.4:1.
+- Rungs after both fixes: panel `#212229` → card `#25272e` → well `#2e3039` → control
+  `#33353f` → control_well `#363843`, each at C/L ≈ 0.31.
+- **To preview a rung change without waiting for VS Code to reload**, substitute the flat
+  triples in a screenshot — the grounds are exact and unique, so this is faithful:
+
+```bash
+magick shot.png -fuzz 0 -fill '#2e3039' -opaque '#303136' preview.png
+```
+
+## The sixteen syntax colours
+
+`palette-gen` hangs Everforest's soft red/green/yellow/purple off the wallpaper — and
+then puts the wallpaper's **primary** hue in the ANSI *blue* slot and its secondary in
+*cyan*. On this machine that made ANSI blue `#bb907f`, an orange. Two consequences:
+
+- A terminal renders ANSI blue as orange. `ls` paints directories tan.
+- In an editor, blue carries types, numbers *and* properties — so those three plus the
+  UI accent were all the same tan. "I don't think I like some of these combos."
+
+Three more faults in the same set: `color8` (comments) was built at `hn − 92`, 92° off
+the palette's neutral — a green-grey `#78847d` on a blue-grey buffer, a hue that appears
+nowhere else in the theme, at 3.4:1. `color15` (variables) was *brighter* than plain
+text, so a bare identifier shouted while the punctuation around it receded. And the set
+was even in neither lightness nor chroma, so which token shouted was decided by which hue
+it happened to have rather than by what it meant.
+
+`rebuild_dank16()` in `bin/zephyr-theme` replaces it, the same way `derive_missing_roles`
+repairs the Material roles: palette-gen stays the upstream, this file owns what is wrong
+with its output.
+
+- **One lightness, one chroma, six hues.** A syntax colour's job is to say what a token
+  *is*, so weight is constant and hue is the only thing that varies.
+- **In OKLCh, not CIE LCh, and that is not pedantry.** At equal CIE chroma the cyan came
+  out visibly hotter than everything beside it — rendered and compared, because CIE Lab's
+  hue non-uniformity around cyan/blue is exactly what OKLab was built to fix. At equal
+  OKLCh chroma the six read as one family.
+- **Hues are fixed and do not follow the wallpaper** (`SYNTAX_HUES`: 25 / 90 / 145 / 195 /
+  260 / 330). The chrome carries the image; a syntax colour carries meaning, and meaning
+  must not drift wallpaper to wallpaper — nor may ANSI blue stop being blue. What the
+  palette *does* set is the family's chroma: `primary`'s × 0.85, clamped to
+  `[0.060, 0.105]`, so syntax never out-shouts the one colour the UI spends deliberately.
+- Lightness is solved per hue for `SYNTAX_CONTRAST` (6.0:1) against the ground and then
+  **averaged**, so the family is even *and* sits where it was asked to. The bright half is
+  the same hue at L+0.07 and 0.85× the chroma — a highlight of the colour below it, not a
+  seventh hue. Measured: base 5.8–6.25:1, bright 7.4–7.9:1.
+- The neutrals do follow the palette, because they are text: `color7` = `on_surface`,
+  `color8` = `on_surface` mixed toward the ground to `COMMENT_CONTRAST` (4.2:1),
+  `color15` = a hair lighter than plain text and no more. `color0` is deliberately
+  **absent** here — ANSI black is a terminal's own frame and `apply_ground_ladder` puts it
+  on the panel rung.
+- It is called from **both** `palette_for_targets` (solved against the editor's own rung,
+  after the ground ladder) **and** `build()` (solved against the palette's own `surface`,
+  because the file on disk is deliberately untinted). Both are needed:
+  `Services/Colors.qml`'s `ansi()` reads the on-disk set — `Theme.good` / `warn` / `warm`
+  are ANSI 2, 3 and 11 — so repairing only the template path would give the shell one
+  green and every application another.
+
+**Which meaning gets which hue** is the conventional table, and it is duplicated in the
+VS Code template's `tokenColors` + `semanticTokenColors` and in `nvim-zephyr.lua`. The two
+must agree, or the same file looks different in two editors:
+
+| | |
+| --- | --- |
+| magenta `color5` | keywords, storage — the words that are the language itself |
+| green `color2` | strings |
+| yellow `color3` | numbers, booleans, the other literals |
+| blue `color4` | things you call |
+| cyan `color6` | things you name a shape with: types, classes, interfaces, tags |
+| cyan+ `color14` | members reached through a value — a lighter note of the type hue |
+| plain `color7` | variables **and** parameters. A bare identifier is not a highlight |
+| grey `color8` | comments, and anything dimmed |
+| red `color1` | only what is wrong |
+
+`nvim-zephyr.lua` needed the same repointing: its keywords were on `primary`, i.e. the UI
+accent, which "Colour in the bar" forbids spending on something that ordinary; its
+constants were magenta and its types yellow. Its `fg_dim` is now `color8` rather than
+`outline`, which fixes the comment *and* every inlay hint and delimiter that shared it.
+
+**Iterating on this is a pango render, not a VS Code reload.** `magick pango:` draws a
+real snippet with per-token colours in a second, where VS Code caches its theme and needs
+`Developer: Reload Window` every time. One trap: ImageMagick decodes XML entities *before*
+handing the markup to pango, so `&lt;` arrives as a literal `<` and pango then parses
+`<b>` as a tag — double-escape (`&amp;lt;`) or every generic in the sample kills the render.
+
 **A Quickshell singleton nobody reads is never built**, and `Theming` was one. It is
 referenced only from `Modules/Settings/ThemePage.qml` and from inside a function in
 `Services/Wallpaper.qml`, so on a session where neither happened the object did not exist
@@ -1502,3 +1714,147 @@ field is the other Well-in-Well and has the same problem if anyone looks at it.
 `GroupLabel` sets `Layout.fillWidth: true`, so a label beside a field in a RowLayout eats
 every spare pixel and the field collapses to zero — set `Layout.fillWidth: false` next to
 the `Layout.preferredWidth`. Same trap `SettingsWindow.qml`'s nav column documents.
+
+## The dGPU clock floor comes in from /usr/local/bin
+
+`nvidia-clock-floor.sh` plus a systemd unit plus a udev rule, all hand-written, none of
+them in version control and none of them visible from the shell: nothing said whether
+the floor was held, and nothing could turn it off. It is `bin/zephyr-gpu-clock` +
+`Services/GpuClock.qml` + `Settings.gpuClockFloor` now, with the readout and the switch
+at the bottom of `Modules/G14/PowerLimits.qml` (the `tune` drawer on `MachineCard`).
+
+What it does is unchanged and worth restating, because it is not obvious from the code:
+the NVIDIA card parks at mem 405MHz / SM 210MHz whenever nothing is asking it for frames,
+so the **first frames** of anything on a monitor wired to it render cold — a window
+animation, a scroll, this shell's own panels. The floor is only held on AC and only while
+the card has a display on it.
+
+**The applying half is still a root systemd unit, and that is not laziness.**
+`nvidia-smi -lgc` / `-lmc` need root and this shell has no polkit rule (Services/G14.qml
+records that as a property worth keeping). So the split is `bin/zephyr-greeter`'s: root
+installs, the session asks.
+
+- **The session's ask is a file touch, not `systemctl start`.** `zephyr-gpu-clock.path`
+  watches `/run/zephyr-gpu-clock.request`, which needs no authorisation at all, where
+  `systemctl start` on a system unit from a user session needs polkit for exactly the
+  same result. `/etc/tmpfiles.d/zephyr-gpu-clock.conf` recreates that file owned by the
+  desktop user on every boot — /run is tmpfs and root-owned, so without it the shell has
+  nothing it may write.
+- **`GpuClock.request()` is delayed 700ms and must stay delayed.** The root unit parses
+  `Settings.gpuClockFloor` out of settings.json, and Settings debounces its save by
+  400ms; a request sent immediately decides against the *previous* policy and is never
+  asked again.
+- Four things trigger `apply`, which is why it recomputes the decision from scratch
+  instead of tracking it: boot and every resume (the unit's `WantedBy`), AC and display
+  hotplug (the udev rule), and the shell (the .path unit).
+- **`install` retires the old trio** to `*.pre-zephyr` and disables its unit. Two units
+  racing to set and reset the same clocks resolve differently depending on which udev
+  event landed last. `restore` puts them back, and resets the clocks if there was nothing
+  to put back.
+- **`install` copies the script to `/usr/local/bin`.** The repo is in a mode-700 home
+  directory and a moved checkout would leave an `ExecStart` that does not exist. So
+  **editing `apply` means re-running `sudo ./bin/zephyr-gpu-clock install`** — but `status`
+  is read through `Quickshell.shellDir`, so the half that gets edited is live on the next
+  poll.
+
+Things that will cost an hour:
+
+- **The memory clock is discrete** — 405 / 810 / 6001 / 7001 / 8001 on this card — and
+  `-lmc` silently refuses anything else. `apply` snaps the setting to the nearest
+  supported value. That is also why the two frequencies are settings and not grooves: a
+  slider would offer four refused values out of every five. `--query-supported-clocks=mem`
+  is where the list comes from; the SM clock is continuous and only clamped to
+  `clocks.max.gr`.
+- **The condition is "a display on the dGPU", not "any DP connector is connected".** The
+  old script globbed `/sys/class/drm/*-DP-*/status`, which was wrong at both ends: it
+  counted the iGPU's eight DP-alt connectors (a USB-C monitor on the AMD card applied an
+  NVIDIA floor for nothing) and it missed the dGPU's own HDMI port, which needs the floor
+  just as much. `driving_display()` scans the dGPU's *own* DRM connectors, the way
+  `g14-sensors` does.
+- **Releasing is skipped when the state file already says released.** Not an
+  optimisation: `nvidia-smi` pulls the card out of D3cold, so the old unconditional reset
+  woke the dGPU on every AC and display event, including the ones where it was already
+  asleep and already released. The state file is on tmpfs precisely so a stale "held"
+  cannot survive a reboot the driver's own reset did.
+- **`apply` polls for up to ten seconds before concluding it should release.** On a resume
+  the card and the DisplayPort link both need a moment, and nothing fires again once the
+  desktop is back — so a single check released the floor on every single wake. It skips
+  the wait when the policy is off, because nothing could become true.
+- `status` calls `nvidia-smi` **only when `power/runtime_status` is already `active`**,
+  the same rule `g14-sensors` follows for the dGPU temperature (SPEC §3). A cold card has
+  no clocks to report and a readout is never worth waking it for.
+- **`GpuClock` is deliberately not armed from `shell.qml`**, unlike Idle/Theming/
+  GreeterSync. Those three exist to react with nobody watching; this one only answers a
+  question the tuning drawer asked, and the floor is applied by systemd and udev whether
+  the shell is running or not. `PowerLimits.qml` calls `watch()`/`unwatch()` from
+  `Component.onCompleted`/`onDestruction` — `Expander`'s Loader is `active: expanded`, so
+  that is exactly the drawer's lifetime.
+- `GpuClock.pending` ends on the first `status` whose `at` stamp has moved, not on a
+  timeout: "the hardware refused" is a real answer and must not be waited through.
+- The journal tag changed. `journalctl -t zephyr-gpu-clock`, not `-t nvidia-clock-floor`.
+
+## Pairing needs an agent, and Quickshell cannot be one
+
+"Says connected for a sec but then disconnects" — and, once a device had been forgotten,
+could not be paired again at all. Not a Zephyr regression and not the radio: the shell
+never had a **BlueZ pairing agent**, and DankMaterialShell (what this repo replaced) did,
+in its own backend service. Devices bonded under the old shell kept reconnecting, because
+a reconnect needs no agent. Forgetting one was what exposed it.
+
+`bin/zephyr-bt-agent` (python, dbus-python + GLib) is the agent; `Services/BtAgent.qml`
+holds it for the session and `shell.qml` calls `BtAgent.arm()`. It has to be an external
+process: **Quickshell exports no D-Bus objects of its own**, the same limit that makes
+`Services/Idle.qml` shell out to `gdbus monitor` rather than bind login1. `Services/Bt.qml`
+drives BlueZ fine — it just has no way to *answer* it.
+
+- **`Paired: yes` with `Bonded: no` is the whole diagnosis, and it is worth knowing on
+  sight.** With no agent, bluetoothd advertises NoInputNoOutput, which forces
+  unauthenticated Just Works: pairing "succeeds", no link key is persisted, and the device
+  object is dropped from D-Bus seconds later — so the UI shows connected, then not, then
+  cannot find it. `busctl tree org.bluez` going empty of devices is the same fact.
+  Measured, same raw `busctl call … Device1.Pair` both times: no agent → `Bonded: no`, gone
+  in 6s; agent → `Bonded: yes`, survives the agent being killed.
+- **`bluetoothctl` registers an agent of its own on startup**, which is why pairing by hand
+  always worked and made the shell look like the broken part. Its `Agent registered` line
+  is right there in the session output. Do not use a successful `bluetoothctl` pair as
+  evidence that the hardware or the stack is fine — it is evidence of the agent.
+- **`AuthorizeService` is the half that fixes the audio profile.** Without it bluetoothd
+  denies A2DP on an untrusted device:
+  `profiles/audio/avdtp.c:avdtp_connect_cb() … Permission denied (13)`. That is a *second*
+  failure behind the same symptom, so fixing only the bond leaves a headset that pairs and
+  still will not play.
+- **Capability is `KeyboardDisplay`, deliberately, not `NoInputNoOutput`.** The latter is
+  precisely the unauthenticated Just Works above — registering an agent that claims it
+  reproduces the original bug with more code.
+- Everything is auto-accepted. A pairing request only exists because someone pressed Pair
+  in the Hub a moment ago, and there is no surface to prompt on. If a confirmation UI is
+  ever wanted, the agent already knows the passkey — it logs it.
+- The helper re-registers on `NameOwnerChanged` for `org.bluez`, because **bluetoothd
+  forgets every agent when it restarts** and nothing re-offers ours. `BtAgent.qml` restarts
+  the helper on exit, on a 5s delay so a missing python-dbus does not spin.
+- `BluetoothSection.qml` still sets `trusted = true` before pair/connect. That is **not**
+  what makes pairing work; it is so a device can reconnect and re-authorize its profiles
+  later without the agent — including on a session where the shell is not running.
+
+Two dead ends, both of which looked plausible and cost the most time:
+
+- **`MinEncKeySize` in `/etc/bluetooth/main.conf` does nothing on BlueZ 5.87.** It logs
+  `src/main.c:check_options() Unknown key MinEncKeySize for group General` on every start.
+  If that line is in the journal, the key is being ignored — read it rather than assuming
+  the setting took.
+- **USB autosuspend on the MT7922 (`0489:e0f6`) is not this.** Verified with
+  `power/control = on` *and* a udev rule in place: the drop reproduced identically. It is a
+  real bug on other machines, which is what makes it a convincing wrong answer here.
+
+`btmon` needs root and was never actually required — the state pair above is visible to an
+unprivileged `bluetoothctl info`, and the decisive experiment is a raw
+`busctl call org.bluez /org/bluez/hci0/dev_<MAC> org.bluez.Device1 Pair` with and without
+the agent running. That bypasses the shell and `bluetoothctl` both, so it isolates the
+agent as the only variable.
+
+**AirPods are a separate failure with a separate cause.** A row named
+`AirPods Pro - Find My` is broadcasting as a Find My accessory — in the case, or connected
+to a phone — and is not pairable; `qs log` reports `Failed to pair … "Page Timeout"`, which
+is no answer to paging at all, not an authentication problem. Open the case and hold the
+button until the LED flashes white first. The agent is still required for them once they
+are: they will not bond without one.

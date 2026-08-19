@@ -31,6 +31,7 @@ WheelHandler {
     acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
 
     onWheel: event => {
+        console.error("ZDBG wheel px=" + event.pixelDelta.y + " ang=" + event.angleDelta.y + " y=" + root.flick.contentY + "/" + root.flick.contentHeight + " h=" + root.flick.height);
         // No pixelDelta means a discrete wheel. Decline it; Flickable handles it.
         if (event.pixelDelta.y === 0) {
             event.accepted = false;

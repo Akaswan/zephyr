@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""Hold a clock floor on the dGPU while it is driving a display on AC power.
+
+Without this the NVIDIA card parks at mem 405MHz / SM 210MHz whenever nothing is
+asking it for frames, and the first frames of *anything* on the external monitor --
+a window animation, a scroll, this shell's own panels -- render in that cold state
+before the boost algorithm catches up. It is one of the few knobs on this machine
+whose effect you notice without measuring it.
+
+This used to be `/usr/local/bin/nvidia-clock-floor.sh` plus a unit and a udev rule
+written by hand, none of which the shell knew existed: nothing said whether the
+floor was held, nothing could turn it off, and it was three files outside version
+control. It is the same mechanism now, moved in here and given a policy the shell
+owns (`Settings.gpuClockFloor`) and a state file the shell can read
+(`Services/GpuClock.qml`).
+
+Why the applying half still lives in a system unit rather than in the shell:
+`nvidia-smi -lgc` / `-lmc` need root, and this shell deliberately has no polkit
+rule (see Services/G14.qml). So the split is the same one `bin/zephyr-greeter`
+uses -- root installs, the session asks. The session's ask is a *file touch*,
+watched by a systemd .path unit, which needs no authorisation at all; a
+`systemctl start` would have needed polkit for exactly the same result.
+
+Usage:
+    zephyr-gpu-clock status                 # JSON for the shell -- no root
+    zephyr-gpu-clock apply                  # decide and act (root; the unit runs this)
+    zephyr-gpu-clock install                # units, udev rule, tmpfiles; retire the old script
+    zephyr-gpu-clock restore                # remove all of that and put the old script back
+
+`apply` is triggered from four directions, which is why the decision is
+recomputed from scratch every time rather than tracked: boot and every resume
+(the service's WantedBy), AC plug/unplug and display hotplug (the udev rule), and
+the shell asking (the .path unit).
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# Both live on tmpfs on purpose. The state is a cache of what the driver was last
+# told -- a stale one surviving a reboot would claim a floor that the driver reset
+# when it loaded. The request file is recreated at boot by tmpfiles.d because it
+# has to be writable by the desktop user, which /run itself is not.
+STATE = Path("/run/zephyr-gpu-clock.json")
+REQUEST = Path("/run/zephyr-gpu-clock.request")
+
+INSTALLED = Path("/usr/local/bin/zephyr-gpu-clock")
+SERVICE = Path("/etc/systemd/system/zephyr-gpu-clock.service")
+PATH_UNIT = Path("/etc/systemd/system/zephyr-gpu-clock.path")
+UDEV_RULE = Path("/etc/udev/rules.d/99-zephyr-gpu-clock.rules")
+TMPFILES = Path("/etc/tmpfiles.d/zephyr-gpu-clock.conf")
+
+# The hand-written arrangement this replaces. `install` retires it rather than
+# leaving it enabled: two units racing to set and reset the same clocks would
+# resolve differently depending on which udev event landed last.
+OLD_SCRIPT = Path("/usr/local/bin/nvidia-clock-floor.sh")
+OLD_SERVICE = Path("/etc/systemd/system/nvidia-clock-floor.service")
+OLD_UDEV = Path("/etc/udev/rules.d/99-nvidia-clock-floor.rules")
+OLD_UNIT_NAME = "nvidia-clock-floor.service"
+
+# Defaults, and the only place they are written down outside Services/Settings.qml.
+# 900MHz SM is enough to render a compositor animation from cold; 7001 is the
+# second-highest of the five memory clocks this card supports, chosen over 8001 so
+# the floor is not also a power-limit fight.
+DEFAULT_SM = 900
+DEFAULT_MEM = 7001
+
+NVIDIA_VENDOR = "0x10de"
+DISPLAY_CLASS = "0x030000"
+
+UCSI = "/sys/class/power_supply/ucsi-source-psy-*"
+ACAD = "/sys/class/power_supply/ACAD"
+
+
+def die(message: str) -> None:
+    print(f"zephyr-gpu-clock: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def need_root() -> None:
+    if os.geteuid() != 0:
+        die("must run as root (use sudo)")
+
+
+def read(path: str) -> str | None:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def read_int(path: str) -> int | None:
+    raw = read(path)
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+# ---- what the hardware is doing -------------------------------------------
+
+
+def find_dgpu() -> str | None:
+    """The NVIDIA display-class PCI device, if it is still on the bus.
+
+    Same scan as ~/.local/bin/g14-sensors, deliberately: an absent card means
+    supergfxctl is in Integrated mode and there is nothing here to clock.
+    """
+    for d in sorted(glob.glob("/sys/bus/pci/devices/*")):
+        if read(os.path.join(d, "vendor")) != NVIDIA_VENDOR:
+            continue
+        if read(os.path.join(d, "class")) != DISPLAY_CLASS:
+            continue
+        return d
+    return None
+
+
+def power_source() -> str:
+    """barrel / usbc / battery, by g14-sensors' ordering.
+
+    USB-C is tested first and positively so the answer never depends on whether
+    ACAD is raised by a Type-C charger on this board. The floor only cares that
+    something is supplying mains power, but naming the source the same way the
+    shell's own PowerSource axis does keeps the two from ever disagreeing about
+    what "on AC" meant.
+    """
+    for d in sorted(glob.glob(UCSI)):
+        if read_int(os.path.join(d, "online")) == 1:
+            return "usbc"
+    if read_int(os.path.join(ACAD, "online")) == 1:
+        return "barrel"
+    return "battery"
+
+
+def driving_display(dgpu: str | None) -> bool:
+    """Whether a display is wired to THIS card.
+
+    Scoped to the dGPU's own DRM connectors rather than globbing every `*-DP-*`
+    in /sys/class/drm, which is what the old script did and was wrong at both
+    ends: it counted the iGPU's eight DP-alt connectors (a USB-C monitor routed
+    through the AMD card would have applied an NVIDIA floor for nothing) and it
+    missed the dGPU's own HDMI port, which needs the floor exactly as much as
+    its DisplayPort does.
+    """
+    if dgpu is None:
+        return False
+    for conn in glob.glob(os.path.join(dgpu, "drm/card*/card*-*/status")):
+        if "Writeback" in os.path.basename(os.path.dirname(conn)):
+            continue
+        if (read(conn) or "") == "connected":
+            return True
+    return False
+
+
+def awake(dgpu: str | None) -> bool:
+    if dgpu is None:
+        return False
+    return read(os.path.join(dgpu, "power/runtime_status")) == "active"
+
+
+# ---- nvidia-smi ------------------------------------------------------------
+
+
+def smi(*args: str, timeout: int = 20) -> str | None:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", *args],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def query(fields: str) -> list[str]:
+    out = smi(f"--query-gpu={fields}", "--format=csv,noheader,nounits")
+    if not out:
+        return []
+    return [p.strip() for p in out.splitlines()[0].split(",")]
+
+
+def supported_mem_clocks() -> list[int]:
+    out = smi("--query-supported-clocks=mem", "--format=csv,noheader,nounits")
+    if not out:
+        return []
+    vals = set()
+    for line in out.splitlines():
+        try:
+            vals.add(int(line.strip()))
+        except ValueError:
+            continue
+    return sorted(vals)
+
+
+# ---- policy ---------------------------------------------------------------
+
+
+def load_policy(settings: Path | None) -> dict:
+    """The shell's `gpuClockFloor` block, or the defaults above.
+
+    Read straight out of Quickshell's settings.json rather than duplicated into a
+    config file of its own: the toggle in the G14 panel writes there, and a second
+    copy is a second thing to be out of date.
+    """
+    policy = {"enabled": True, "smMhz": DEFAULT_SM, "memMhz": DEFAULT_MEM}
+    if settings is None:
+        return policy
+    try:
+        with open(settings) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return policy
+    block = data.get("gpuClockFloor")
+    if isinstance(block, dict):
+        if isinstance(block.get("enabled"), bool):
+            policy["enabled"] = block["enabled"]
+        for key in ("smMhz", "memMhz"):
+            try:
+                policy[key] = int(block[key])
+            except (KeyError, TypeError, ValueError):
+                pass
+    return policy
+
+
+def nearest(value: int, choices: list[int]) -> int:
+    return min(choices, key=lambda c: abs(c - value)) if choices else value
+
+
+def save_state(**fields) -> None:
+    fields["at"] = int(time.time())
+    try:
+        STATE.write_text(json.dumps(fields) + "\n")
+        STATE.chmod(0o644)
+    except OSError:
+        pass
+
+
+def load_state() -> dict:
+    try:
+        with open(STATE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ---- apply ---------------------------------------------------------------
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    need_root()
+
+    settings = Path(args.settings) if args.settings else None
+    policy = load_policy(settings)
+    dgpu = find_dgpu()
+
+    # On resume the card and the DisplayPort link both need a moment. Without the
+    # poll the floor is released on every single wake and then never re-applied,
+    # because nothing fires again once the desktop is back.
+    #
+    # A disabled floor skips the wait: there is nothing that could become true.
+    want = False
+    checks = 0
+    tries = args.tries if policy["enabled"] else 1
+    for checks in range(1, tries + 1):
+        want = policy["enabled"] and power_source() != "battery" and driving_display(dgpu)
+        if want:
+            break
+        if checks < tries:
+            time.sleep(args.interval)
+
+    held = load_state().get("held")
+
+    if want:
+        mem_choices = supported_mem_clocks()
+        maxima = query("clocks.max.gr,clocks.max.mem")
+        try:
+            sm_max, mem_max = int(maxima[0]), int(maxima[1])
+        except (IndexError, ValueError):
+            save_state(held=False, error="nvidia-smi did not report maximum clocks")
+            return 1
+
+        # The memory clock is discrete on this card -- 405, 810, 6001, 7001, 8001 --
+        # and -lmc silently refuses a value that is not one of them. Snapping is what
+        # makes the setting safe to expose at all.
+        sm = max(1, min(int(policy["smMhz"]), sm_max))
+        mem = nearest(int(policy["memMhz"]), mem_choices) if mem_choices else int(policy["memMhz"])
+        mem = min(mem, mem_max)
+
+        ok_mem = smi("-lmc", f"{mem},{mem_max}") is not None
+        ok_sm = smi("-lgc", f"{sm},{sm_max}") is not None
+        save_state(
+            held=ok_mem and ok_sm,
+            sm_floor=sm, mem_floor=mem, sm_max=sm_max, mem_max=mem_max,
+            checks=checks,
+            error="" if (ok_mem and ok_sm) else "nvidia-smi refused the clock range",
+        )
+        log(f"floor applied (sm>={sm}, mem>={mem}) after {checks} check(s)")
+        return 0
+
+    # Nothing to release. Skipping the reset here is not just an optimisation:
+    # nvidia-smi pulls the card out of D3cold, so an unconditional reset woke the
+    # dGPU on every AC and display event -- including every one that happened while
+    # it was already asleep and already released.
+    if held is False:
+        save_state(held=False, **{k: v for k, v in load_state().items()
+                                 if k in ("sm_max", "mem_max", "sm_floor", "mem_floor")})
+        return 0
+
+    smi("-rmc")
+    smi("-rgc")
+    save_state(held=False)
+    log("floor released")
+    return 0
+
+
+def log(message: str) -> None:
+    """Into the journal under a tag, as the old script did.
+
+    `journalctl -t zephyr-gpu-clock` is the record of every decision, which is the
+    only way to answer "did it hold across that resume" after the fact.
+    """
+    try:
+        subprocess.run(["logger", "-t", "zephyr-gpu-clock", message],
+                       check=False, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+# ---- status --------------------------------------------------------------
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    dgpu = find_dgpu()
+    source = power_source()
+    state = load_state()
+    is_awake = awake(dgpu)
+
+    out = {
+        "present": dgpu is not None,
+        "wired": SERVICE.exists() and PATH_UNIT.exists() and UDEV_RULE.exists(),
+        "requestable": REQUEST.exists() and os.access(REQUEST, os.W_OK),
+        "power_source": source,
+        "on_ac": source != "battery",
+        "driving_display": driving_display(dgpu),
+        "awake": is_awake,
+        # When `apply` last decided anything. The shell uses it to tell "the unit has
+        # run since I asked" from "it has not run yet", which is the difference between
+        # showing an answer and showing a spinner.
+        "at": state.get("at") or 0,
+        "held": state.get("held"),
+        "sm_floor": state.get("sm_floor"),
+        "mem_floor": state.get("mem_floor"),
+        "sm_max": state.get("sm_max"),
+        "mem_max": state.get("mem_max"),
+        "error": state.get("error") or "",
+        "sm_now": None,
+        "mem_now": None,
+    }
+
+    # Only when the card is already up. This is the same rule g14-sensors follows
+    # for the dGPU temperature and for the same reason (SPEC §3): an NVML query
+    # wakes a sleeping card out of D3cold, and a readout is never worth that.
+    if is_awake and not args.no_query:
+        vals = query("clocks.gr,clocks.mem")
+        try:
+            out["sm_now"], out["mem_now"] = int(vals[0]), int(vals[1])
+        except (IndexError, ValueError):
+            pass
+
+    print(json.dumps(out))
+    return 0
+
+
+def cmd_request(args: argparse.Namespace) -> int:
+    """Ask for a re-evaluation by touching the watched file.
+
+    Here so the mechanism can be tested from a terminal; the shell writes the file
+    itself rather than spawning this.
+    """
+    if not REQUEST.exists():
+        die("not installed (no request file)")
+    REQUEST.write_text(str(int(time.time())) + "\n")
+    return 0
+
+
+# ---- install ------------------------------------------------------------
+
+
+def source_user(explicit: str | None) -> pwd.struct_passwd:
+    name = explicit or os.environ.get("SUDO_USER")
+    if not name:
+        die("cannot tell whose settings to read; pass --user")
+    try:
+        return pwd.getpwnam(name)
+    except KeyError:
+        die(f"no such user: {name}")
+
+
+def settings_path(user: pwd.struct_passwd) -> Path:
+    """Where Quickshell keeps this shell's settings.json.
+
+    `$XDG_STATE_HOME/quickshell/by-shell/<md5 of the loaded QML file's absolute
+    path>` -- the same derivation bin/zephyr-greeter documents, computed rather
+    than guessed so a repo checked out somewhere else still resolves.
+    """
+    entry = Path(__file__).resolve().parent.parent / "shell.qml"
+    if not entry.exists():
+        die(f"cannot find {entry} -- run this from inside the shell tree")
+    digest = hashlib.md5(str(entry).encode()).hexdigest()
+    return Path(user.pw_dir) / ".local/state/quickshell/by-shell" / digest / "settings.json"
+
+
+def write(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    path.chmod(mode)
+    print(f"wrote {path}")
+
+
+def run(*cmd: str) -> None:
+    subprocess.run(cmd, check=False)
+
+
+def retire_old() -> None:
+    if OLD_SERVICE.exists():
+        run("systemctl", "disable", "--now", OLD_UNIT_NAME)
+    for path in (OLD_SCRIPT, OLD_SERVICE, OLD_UDEV):
+        if not path.exists():
+            continue
+        backup = path.with_suffix(path.suffix + ".pre-zephyr")
+        shutil.move(str(path), str(backup))
+        print(f"retired {path} -> {backup}")
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    need_root()
+    user = source_user(args.user)
+    settings = settings_path(user)
+
+    if not settings.exists():
+        print(f"note: {settings} does not exist yet; the defaults "
+              f"({DEFAULT_SM}MHz / {DEFAULT_MEM}MHz, enabled) apply until it does")
+
+    # Copied rather than pointed at in place: the repo is in a mode-700 home
+    # directory and moving or renaming it would leave a unit whose ExecStart no
+    # longer exists. Editing this file therefore means re-running `install`.
+    shutil.copy2(__file__, INSTALLED)
+    INSTALLED.chmod(0o755)
+    print(f"installed {INSTALLED}")
+
+    retire_old()
+
+    write(SERVICE, f"""\
+[Unit]
+Description=Hold Zephyr's dGPU clock floor
+Documentation=file://{Path(__file__).resolve()}
+# After every sleep type, not just at boot: the floor is released on the way down
+# and has to be re-decided on the way back up.
+After=suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart={INSTALLED} apply --settings {settings}
+# Never let a frozen nvidia-smi linger across a suspend and then apply a stale
+# decision to the session that came back.
+TimeoutStartSec=45
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+""")
+
+    # The shell's own trigger. A .path unit needs no authorisation, where
+    # `systemctl start` on a system unit from a user session needs polkit -- and
+    # this shell has no polkit rule by design.
+    write(PATH_UNIT, f"""\
+[Unit]
+Description=Watch for Zephyr's dGPU clock floor requests
+
+[Path]
+PathModified={REQUEST}
+Unit=zephyr-gpu-clock.service
+
+[Install]
+WantedBy=multi-user.target
+""")
+
+    write(UDEV_RULE, """\
+# Re-decide on AC plug/unplug and on display hotplug -- the two things the floor's
+# condition is made of.
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", RUN+="/usr/bin/systemctl --no-block start zephyr-gpu-clock.service"
+SUBSYSTEM=="drm", ACTION=="change", RUN+="/usr/bin/systemctl --no-block start zephyr-gpu-clock.service"
+""")
+
+    # /run is tmpfs and root-owned, so the file the shell touches has to be
+    # recreated and re-owned on every boot.
+    write(TMPFILES, f"""\
+# The shell (running as {user.pw_name}) touches this; zephyr-gpu-clock.path watches it.
+f {REQUEST} 0664 {user.pw_name} {user.pw_name} -
+""")
+
+    # tmpfiles.d is what recreates it on the next boot; this is what makes it exist
+    # now, without waiting for one. Written here rather than trusting
+    # `systemd-tmpfiles --create` to accept a path, which it has not always.
+    REQUEST.touch(exist_ok=True)
+    os.chown(REQUEST, user.pw_uid, user.pw_gid)
+    REQUEST.chmod(0o664)
+    run("systemd-tmpfiles", "--create", str(TMPFILES))
+    run("systemctl", "daemon-reload")
+    run("systemctl", "enable", "--now", "zephyr-gpu-clock.path")
+    run("systemctl", "enable", "zephyr-gpu-clock.service")
+    run("udevadm", "control", "--reload")
+    run("systemctl", "start", "zephyr-gpu-clock.service")
+    print("installed; run `zephyr-gpu-clock status` to see the result")
+    return 0
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    need_root()
+
+    if SERVICE.exists() or PATH_UNIT.exists():
+        run("systemctl", "disable", "--now", "zephyr-gpu-clock.path")
+        run("systemctl", "disable", "zephyr-gpu-clock.service")
+    for path in (SERVICE, PATH_UNIT, UDEV_RULE, TMPFILES, INSTALLED):
+        if path.exists():
+            path.unlink()
+            print(f"removed {path}")
+    STATE.unlink(missing_ok=True)
+    REQUEST.unlink(missing_ok=True)
+
+    restored = False
+    for path in (OLD_SCRIPT, OLD_SERVICE, OLD_UDEV):
+        backup = path.with_suffix(path.suffix + ".pre-zephyr")
+        if backup.exists():
+            shutil.move(str(backup), str(path))
+            print(f"restored {path}")
+            restored = True
+
+    run("systemctl", "daemon-reload")
+    run("udevadm", "control", "--reload")
+    if restored:
+        run("systemctl", "enable", "--now", OLD_UNIT_NAME)
+    else:
+        # Nothing owns the clocks any more, so leave the driver at its own defaults
+        # rather than at whatever floor was last asked for.
+        smi("-rmc")
+        smi("-rgc")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="zephyr-gpu-clock", description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    apply_p = sub.add_parser("apply", help="decide and act (root)")
+    apply_p.add_argument("--settings", help="path to the shell's settings.json")
+    apply_p.add_argument("--tries", type=int, default=10,
+                        help="how many times to look for the conditions before releasing")
+    apply_p.add_argument("--interval", type=float, default=1.0,
+                        help="seconds between those looks")
+    apply_p.set_defaults(func=cmd_apply)
+
+    status_p = sub.add_parser("status", help="JSON for the shell")
+    status_p.add_argument("--no-query", action="store_true",
+                          help="never call nvidia-smi, even if the card is awake")
+    status_p.set_defaults(func=cmd_status)
+
+    request_p = sub.add_parser("request", help="ask for a re-evaluation")
+    request_p.set_defaults(func=cmd_request)
+
+    install_p = sub.add_parser("install", help="units, udev rule, tmpfiles (root)")
+    install_p.add_argument("--user", help="whose settings.json the unit reads")
+    install_p.set_defaults(func=cmd_install)
+
+    restore_p = sub.add_parser("restore", help="undo install (root)")
+    restore_p.set_defaults(func=cmd_restore)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
