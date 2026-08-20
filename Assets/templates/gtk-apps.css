@@ -67,6 +67,40 @@
  * These are additional to the libadwaita names, not a replacement for them. Both
  * vocabularies have to be present: one theme reads each.
  */
+/* -------------------------------------------------------------------------
+ * Transparency, and the ladder that has to survive it.
+ *
+ * The window ground is translucent ({{app_alpha}}), so an application window is
+ * frosted glass over the wallpaper exactly as the shell's panels are. Everything on
+ * it is then an *ink overlay* rather than an opaque fill -- which is how the shell
+ * itself is built (Widgets/Surface.qml composites alpha'd fills over one frosted
+ * ground) and is the only construction that keeps the elevation ladder AND the
+ * transparency at the same time.
+ *
+ * Why not simply alpha the existing opaque rungs: those rungs were solved by
+ * `ground_rungs()` as the colour each surface *composites to* over the frosted
+ * wallpaper, and the whole ladder spans about 20 levels. Letting 18% of a wallpaper
+ * back in lifts the darkest rung by ~8 of those levels and cannot lift the lightest
+ * one at all -- so a translucent Panel and an opaque Well end up 3 levels apart and
+ * the window reads flat. An overlay has no ceiling: it lifts whatever it is over.
+ *
+ * rgba() with the palette's own channels rather than alpha(#hex, a), so this cannot
+ * depend on GTK accepting a colour *expression* inside @define-color.
+ *
+ * The ink is `on_surface` -- the palette's own foreground, i.e. the direction "up" in
+ * dark mode. In light mode it points the other way and a raised control comes out
+ * recessed; the ground ladder is dark-mode only for the same reason (see
+ * apply_ground_ladder), and light mode is where this is expected to be wrong.
+ */
+@define-color zephyr_ink_well rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.060);
+@define-color zephyr_ink_header rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.055);
+@define-color zephyr_ink_hover rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.080);
+@define-color zephyr_ink_field rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.095);
+@define-color zephyr_ink_rim rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.130);
+@define-color zephyr_ink_control rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.150);
+@define-color zephyr_ink_control_hover rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.230);
+@define-color zephyr_ink_control_press rgba({{colors.on_surface.default.red}}, {{colors.on_surface.default.green}}, {{colors.on_surface.default.blue}}, 0.300);
+
 @define-color theme_bg_color {{colors.background.default.hex}};
 @define-color theme_fg_color {{colors.on_surface.default.hex}};
 @define-color theme_base_color {{colors.surface.default.hex}};
@@ -92,8 +126,8 @@
  * header) looks off before you can say why. `surface_container_high` is the next rung up
  * the same ladder the surfaces come from, so it separates without introducing a hue.
  * Colour on an edge has to be earned, exactly as in the bar. */
-@define-color borders {{colors.surface_container_high.default.hex}};
-@define-color unfocused_borders {{colors.surface_container_high.default.hex}};
+@define-color borders @zephyr_ink_rim;
+@define-color unfocused_borders @zephyr_ink_rim;
 
 @define-color link_color {{colors.primary.default.hex}};
 @define-color visited_link_color {{colors.tertiary.default.hex}};
@@ -110,7 +144,7 @@ window.background,
 .background,
 .thunar {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.background.default.hex}};
+  background-color: alpha({{colors.background.default.hex}}, {{app_alpha}});
 }
 
 /* `background-image: none` on every rule below that names a background-colour, and
@@ -119,8 +153,29 @@ window.background,
  * whatever `background-color` is set to. Setting only the colour therefore changes
  * nothing visible -- that is the whole of the cream titlebar and the washed-out
  * dialog buttons. The gradient has to be cleared for the colour to be seen at all. */
+/* A *toolbar* is inside the window and sits on the ground the window already paints,
+ * so it carries no fill of its own. A *titlebar* is not: GTK3 draws the CSD titlebar
+ * outside the region `window.background` covers, so `transparent` there leaves a hole
+ * -- measured on a GtkFileChooserDialog, whose header came out fully see-through with
+ * the body at 0.90. It gets the ground itself, in every state, because Adwaita paints
+ * `headerbar:backdrop` separately and a :hover or :backdrop rule from anywhere else
+ * must not be able to reach it. */
 headerbar,
 .titlebar,
+headerbar:hover,
+headerbar:focus,
+headerbar:backdrop,
+.titlebar:hover,
+.titlebar:backdrop,
+.titlebar:not(headerbar) {
+  color: {{colors.on_surface.default.hex}};
+  background-color: alpha({{colors.background.default.hex}}, {{app_alpha}});
+  background-image: none;
+  border-color: @zephyr_ink_rim;
+  box-shadow: none;
+  text-shadow: none;
+}
+
 toolbar,
 .toolbar,
 menubar,
@@ -128,9 +183,9 @@ menubar,
 .location-buttons,
 .thunar .location-buttons {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.background.default.hex}};
+  background-color: transparent;
   background-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: @zephyr_ink_rim;
   box-shadow: none;
   text-shadow: none;
 }
@@ -157,7 +212,7 @@ headerbar .subtitle,
  * as well and is handled with the other hairlines below. */
 separator,
 .separator {
-  background-color: {{colors.surface_container_high.default.hex}};
+  background-color: @zephyr_ink_rim;
 }
 
 /* The places sidebar needs its leaf nodes coloured BY NAME -- both of them.
@@ -211,10 +266,15 @@ columnview header button,
   border-top: none;
   border-left: none;
   border-right: none;
-  border-bottom: 1px solid {{colors.surface_container_high.default.hex}};
-  background-color: {{colors.surface_container.default.hex}};
+  border-bottom: 1px solid @zephyr_ink_rim;
+  background-color: @zephyr_ink_header;
   background-image: none;
   box-shadow: none;
+  padding: 5px 10px;
+  margin: 0;
+  min-height: 24px;
+  font-weight: normal;
+  color: {{colors.on_surface_variant.default.hex}};
 }
 
 /* -------------------------------------------------------------------------
@@ -247,21 +307,40 @@ scrollbar.bottom,
 scrollbar.left,
 scrollbar.right,
 treeview ~ scrollbar.vertical {
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: @zephyr_ink_rim;
 }
 
 filechooser #pathbarbox,
 filechooser .dialog-action-box,
 actionbar > revealer > box,
 actionbar > box {
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: @zephyr_ink_rim;
 }
 
+/* Adwaita's `paned > separator.wide` is a 5px node with a fill of its own, and Thunar's
+ * side pane uses it -- so painting the *node* leaves a five-pixel band down the window
+ * where a hairline belongs. Both variants are narrowed to 1px and left unpainted: the
+ * sidebar is the ground and the file view is a rung above it, so the boundary is carried
+ * by the fill step, which is how every edge in the shell works.
+ *
+ * (`-GtkPaned-handle-size` would do the same thing and is deliberately NOT used: GTK
+ * 3.24 prints a deprecation warning for it into every application's stderr, and
+ * `min-width` on the separator node is what replaced it.) */
 paned > separator,
 paned > separator.wide,
+paned > separator:backdrop,
+paned > separator.wide:backdrop {
+  min-width: 1px;
+  min-height: 1px;
+  margin: 0;
+  padding: 0;
+  background-image: none;
+  background-color: transparent;
+}
+
 separator.sidebar {
   background-image: none;
-  background-color: {{colors.surface_container_high.default.hex}};
+  background-color: @zephyr_ink_rim;
 }
 
 /* `scrolledwindow junction` is the little square where two scrollbars meet; Adwaita
@@ -269,23 +348,32 @@ separator.sidebar {
  * to go. */
 scrolledwindow junction {
   border-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  border-color: transparent;
+  background-color: transparent;
 }
 
 /* Thunar's shortcuts/tree panes and the standard file views. `list` is here because
  * Adwaita gives it a flat `#ffffff`, which is what left the chooser's "Other
  * Locations" pane a white slab under a dark dialog. */
 list,
-list row,
 placesview list,
 .thunar .view,
 .thunar .standard-view,
 treeview.view,
 iconview.view,
+textview,
+textview text,
+notebook > stack,
 .view {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: @zephyr_ink_well;
+}
+
+/* A row is not a second field. `list row` used to share the rule above, which stacked
+ * a second copy of the overlay on every row and lifted the whole list a rung. */
+list row,
+placesview list row {
+  background-color: transparent;
 }
 
 /* The places pane is chrome, not content: it takes the Panel rung the window ground
@@ -300,7 +388,7 @@ placessidebar,
 placessidebar list,
 stacksidebar {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.background.default.hex}};
+  background-color: transparent;
 }
 
 /* ...and the rows inside it have to let that through. `list row` in the block above is
@@ -343,7 +431,7 @@ list row:hover,
 treeview.view:hover,
 iconview.view:hover,
 .view:hover {
-  background-color: {{colors.surface_container_high.default.hex}};
+  background-color: @zephyr_ink_hover;
 }
 
 list row:selected,
@@ -364,12 +452,11 @@ iconview.view:selected:focus,
  * field on chrome rather than a chip floating on it. Split from the popovers below so
  * the buttons in a toolbar cannot end up sharing a fill with the entry between them. */
 entry,
-spinbutton,
-notebook > stack {
+spinbutton {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: @zephyr_ink_field;
   background-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: transparent;
   text-shadow: none;
   box-shadow: none;
 }
@@ -397,17 +484,40 @@ headerbar button,
 .titlebar button,
 toolbar button {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface_container_highest.default.hex}};
+  background-color: @zephyr_ink_control;
   background-image: none;
-  border-color: {{colors.surface_container_highest.default.hex}};
+  border-color: transparent;
   text-shadow: none;
   box-shadow: none;
 }
 
+/* A step up, not the accent. §2.6 spends solid accent on a handful of things and a
+ * pointer resting on a toolbar button is not one of them -- the shell's own controls
+ * take `hoverFill`, a denser copy of what they already are. A *menu* item is the
+ * exception: a highlighted menu item is a selection, and the shell paints those. */
 button:hover,
-combobox button:hover,
-menuitem:hover,
-menuitem:active {
+combobox button:hover {
+  color: {{colors.on_surface.default.hex}};
+  background-color: @zephyr_ink_control_hover;
+  background-image: none;
+}
+
+button:active,
+button:checked,
+combobox button:active {
+  color: {{colors.on_surface.default.hex}};
+  background-color: @zephyr_ink_control_press;
+  background-image: none;
+}
+
+/* Qualified by the menu around them. A bare `menuitem:hover` is the only accent fill
+ * in this file that could land on a wide chrome node -- GtkToolbar puts menu items in
+ * its overflow, and a headerbar's own nodes are one class rename away from matching. */
+menu menuitem:hover,
+menu menuitem:active,
+popover menuitem:hover,
+popover menuitem:active,
+menubar > menuitem:hover {
   color: {{colors.on_primary.default.hex}};
   background-color: {{colors.primary.default.hex}};
   background-image: none;
@@ -423,7 +533,7 @@ spinbutton:disabled {
   color: {{colors.outline.default.hex}};
   background-color: {{colors.surface_dim.default.hex}};
   background-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: transparent;
 }
 
 button:disabled label,
@@ -439,13 +549,35 @@ spinbutton:focus {
 
 /* A dimmed foreground rather than `outline`, for the same hue reason as the hairlines:
  * a scrollbar in #78847d is a green stripe down the side of a blue-grey dialog. */
+scrollbar {
+  background-color: transparent;
+  background-image: none;
+  border: none;
+}
+
 scrollbar slider {
-  background-color: alpha({{colors.on_surface.default.hex}}, 0.35);
+  background-color: alpha({{colors.on_surface.default.hex}}, 0.28);
+  border: none;
+  border-radius: 9999px;
+  min-width: 6px;
+  min-height: 36px;
+  margin: 2px;
+}
+
+/* A trough with no fill of its own shows the window ground, which beside an inked file
+ * view reads as a dark channel rather than as a scrollbar. Narrow enough that it cannot
+ * be mistaken for a border. */
+scrollbar.vertical {
+  min-width: 10px;
+}
+
+scrollbar.horizontal {
+  min-height: 10px;
 }
 
 scrollbar slider:hover,
 scrollbar slider:active {
-  background-color: {{colors.primary.default.hex}};
+  background-color: alpha({{colors.on_surface.default.hex}}, 0.55);
 }
 
 /* -------------------------------------------------------------------------
@@ -456,23 +588,65 @@ scrollbar slider:active {
  * is. Radius on the toplevel *and* on `decoration` because GTK3 draws the rounded
  * shape on the decoration node and GTK4 on the window.
  */
+/* A dialog is OPAQUE, and its own class has to be on the selector to say so.
+ *
+ * Transparency is right for a window you live in and wrong for one that appears over
+ * whatever you were reading: a file picker is 500ms of decision-making laid over an
+ * editor, and 18% of someone's code coming through the file list is noise in the one
+ * place that has to be read quickly. The ink overlays inside it are relative, so the
+ * ladder is identical -- only the ground stops letting anything through.
+ *
+ * `.background` (0,1,0) beats a bare `dialog` (0,0,1) no matter which comes last in the
+ * file, and every GTK toplevel carries that class -- so the specificity has to be
+ * matched, not the order. */
+dialog.background,
+messagedialog.background,
+window.dialog.background,
+window.messagedialog.background,
 dialog,
 messagedialog,
 window.dialog,
-window.messagedialog,
+window.messagedialog {
+  color: {{colors.on_surface.default.hex}};
+  background-color: {{colors.background.default.hex}};
+}
+
+/* ...including its titlebar, which paints itself (see the note on the chrome block). */
+dialog headerbar,
+dialog .titlebar,
+messagedialog headerbar,
+window.dialog headerbar,
+window.dialog .titlebar,
+window.messagedialog headerbar {
+  background-color: {{colors.background.default.hex}};
+}
+
 .dialog-vbox,
 dialog > box,
 messagedialog > box {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface.default.hex}};
+  background-color: transparent;
 }
 
+/* The window's shape is drawn on `decoration`; the toplevel's own background box is
+ * NOT the window -- GTK3 gives it the content area *below* the titlebar (which is why
+ * the titlebar has to paint itself). So a radius on it rounds the top corners of the
+ * body, mid-window, a titlebar's height down from the actual corner -- two notches with
+ * the desktop showing through them. The bottom corners are the real ones and keep it. */
 dialog decoration,
 messagedialog decoration,
-window.dialog decoration,
-dialog,
-messagedialog {
+window.dialog decoration {
   border-radius: {{radius}}px;
+}
+
+dialog,
+messagedialog,
+window.dialog,
+window.messagedialog {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-bottom-left-radius: {{radius}}px;
+  border-bottom-right-radius: {{radius}}px;
 }
 
 /* The action row at the bottom of a message dialog: flat buttons on a slightly
@@ -481,8 +655,8 @@ messagedialog .dialog-action-box,
 messagedialog .dialog-action-area,
 dialog .dialog-action-box,
 dialog .dialog-action-area {
-  background-color: {{colors.background.default.hex}};
-  border-top: 1px solid {{colors.surface_container_high.default.hex}};
+  background-color: transparent;
+  border-top: 1px solid @zephyr_ink_rim;
 }
 
 messagedialog button,
@@ -607,9 +781,9 @@ levelbar block.empty {
 check,
 radio {
   color: {{colors.on_surface.default.hex}};
-  background-color: {{colors.surface_container_highest.default.hex}};
+  background-color: @zephyr_ink_control;
   background-image: none;
-  border-color: {{colors.surface_container_high.default.hex}};
+  border-color: transparent;
   box-shadow: none;
 }
 
@@ -621,4 +795,173 @@ radio:checked {
   background-color: {{colors.primary.default.hex}};
   background-image: none;
   border-color: {{colors.primary.default.hex}};
+}
+
+/* -------------------------------------------------------------------------
+ * Geometry: radius, padding, and the gaps between controls.
+ *
+ * Colour was only half of "it doesn't look like it belongs". The other half is shape:
+ * stock Adwaita's toolbar is a row of 4px-radius rectangles butted against each other
+ * and against the top edge of the window, which is a different design language from
+ * the shell's regardless of what colour it is painted.
+ *
+ * The three rungs come from Config/Theme.qml's radius ladder, so a GTK window agrees
+ * with niri's own corners and with every Surface in the shell:
+ *
+ *   {{radius}}          Panel   the window and its dialogs
+ *   {{radius_control}}  Control a button in a dialog or a sidebar
+ *   {{radius_row}}      Row     a menu item, a list row
+ *
+ * ...and chrome controls are *pills*, which is the shell's own idiom for anything
+ * small and pressable (Widgets/Chip.qml, Widgets/Field.qml and Widgets/IconButton.qml
+ * are all `pill: true`). A pill costs nothing on a wide button and turns a square
+ * icon button into the circular chip the bar is full of.
+ *
+ * GTK3 exposes no CSS control over a box's `spacing`, so the gaps between toolbar
+ * buttons are margins on the buttons themselves. `.linked` strips have to take that
+ * back: their segments are meant to abut and are rounded only at the two outer ends.
+ */
+
+headerbar,
+.titlebar,
+toolbar,
+.toolbar,
+.location-buttons,
+.thunar .location-buttons {
+  padding: 4px 6px;
+  min-height: 34px;
+  border: none;
+}
+
+/* Every chrome control is a pill, with air around it. */
+headerbar button,
+.titlebar button,
+toolbar button,
+.toolbar button,
+actionbar button,
+searchbar button,
+.location-buttons button,
+headerbar entry,
+toolbar entry,
+searchbar entry {
+  border-radius: 9999px;
+  min-height: 26px;
+  min-width: 26px;
+  margin: 2px 3px;
+  padding: 4px 10px;
+}
+
+/* A linked strip is one object: the segments abut, the caps are the only rounded
+ * corners, and no segment carries a margin of its own. `.linked > button` (0,1,1)
+ * outranks `headerbar button` (0,0,2), which is what lets this win. */
+.linked > button,
+.linked > entry,
+.linked > combobox > button,
+.location-buttons.linked > button {
+  margin-left: 0;
+  margin-right: 0;
+  border-radius: 0;
+}
+
+.linked > button:first-child,
+.linked > entry:first-child,
+.linked > combobox:first-child > button {
+  margin-left: 3px;
+  border-top-left-radius: 9999px;
+  border-bottom-left-radius: 9999px;
+}
+
+.linked > button:last-child,
+.linked > entry:last-child,
+.linked > combobox:last-child > button {
+  margin-right: 3px;
+  border-top-right-radius: 9999px;
+  border-bottom-right-radius: 9999px;
+}
+
+/* Everything else pressable: the Control rung of the ladder. */
+button,
+combobox button,
+dialog button,
+messagedialog button,
+button.suggested-action,
+button.destructive-action {
+  border-radius: {{radius_control}}px;
+  min-height: 26px;
+  padding: 5px 12px;
+}
+
+button.circular,
+button.image-button.circular {
+  border-radius: 9999px;
+  padding: 5px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+/* A recessed pill that holds a value -- Widgets/Field.qml, 28px. */
+entry,
+spinbutton,
+entry.search,
+searchbar entry {
+  border-radius: 9999px;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-width: 1px;
+}
+
+/* A menu item is a Row, and a popover is a Card with padding inside it: an item that
+ * runs edge to edge inside a rounded menu reads as a highlight that has escaped. */
+menuitem,
+popover modelbutton,
+popover row {
+  border-radius: {{radius_row}}px;
+  padding: 6px 10px;
+  margin: 1px 4px;
+  min-height: 24px;
+}
+
+popover > contents,
+popover.background > contents,
+menu {
+  padding: 4px 0;
+}
+
+/* Rows in a list or a sidebar get the same treatment: the shell's ListRow is 30px
+ * with padWell (8) inside it, and a places sidebar at Adwaita's default is 22. */
+list row,
+placessidebar row,
+.sidebar row {
+  min-height: 28px;
+  padding: 2px 4px;
+}
+
+/* A file list at Adwaita's default packs its rows against each other. Two pixels
+ * between them is what makes it read as a list of things rather than a block of text;
+ * this is a GtkTreeView style property, not padding, so it does not move the columns. */
+treeview.view {
+  -GtkTreeView-vertical-separator: 3;
+  -GtkTreeView-grid-line-width: 0;
+}
+
+/* The status strip at the foot of a Thunar window is chrome, not content. */
+statusbar,
+.thunar statusbar,
+.thunar .statusbar {
+  background-color: transparent;
+  padding: 2px 8px;
+  min-height: 24px;
+  border-top: 1px solid @zephyr_ink_rim;
+}
+
+/* Adwaita marks focus with a 1px dashed rectangle. Nothing in the shell does that:
+ * focus is an accent rim (`focusRim`), which entry:focus above already draws. */
+* {
+  outline: none;
+  -gtk-outline-radius: {{radius_control}}px;
+}
+
+button:focus,
+button:focus-visible {
+  box-shadow: inset 0 0 0 1px alpha({{colors.primary.default.hex}}, 0.55);
 }

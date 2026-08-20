@@ -114,7 +114,7 @@ def read_int(path: str) -> int | None:
 def find_dgpu() -> str | None:
     """The NVIDIA display-class PCI device, if it is still on the bus.
 
-    Same scan as ~/.local/bin/g14-sensors, deliberately: an absent card means
+    Same scan as bin/g14-sensors, deliberately: an absent card means
     supergfxctl is in Integrated mode and there is nothing here to clock.
     """
     for d in sorted(glob.glob("/sys/bus/pci/devices/*")):

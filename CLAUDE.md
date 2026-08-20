@@ -23,6 +23,7 @@ Modules/Media/             MediaPanel.qml + NowPlayingCard
 Modules/Settings/          SettingsWindow.qml + one *Page.qml per nav entry
 Modules/Notifications/     NotifPanel.qml  (the ONLY Flickable in the shell)
 Modules/G14/, Launcher/, Osd/, Session/, Toast/, Lock/
+bin/                       the helper scripts (see "The helpers are first-party now")
 ```
 
 Imports are `qs.Config`, `qs.Services`, `qs.Widgets` — resolved from the shell root,
@@ -545,7 +546,7 @@ The machine can be powered three ways and the shell now knows which: **barrel**,
 the platform profile and the internal panel's refresh rate per source, learned as you
 go.
 
-**The detection is ordered, and the order is the whole trick.** `~/.local/bin/g14-sensors`
+**The detection is ordered, and the order is the whole trick.** `bin/g14-sensors`
 `power_source()` tests USB-C *first and positively*, off the UCSI connector supplies
 (`/sys/class/power_supply/ucsi-source-psy-*/online`), and only then falls back to
 `ACAD/online` for barrel. That matters because this machine does not answer the
@@ -606,6 +607,35 @@ Things that will cost an hour:
 - `Modules/Settings/HardwarePage.qml` now carries **two** selectors — Power source and
   Mode — and scrolls (quirk 1). `Mode.displayReason` exists so the G14 glance line can
   show the power source without also repeating "on AC".
+
+## The helpers are first-party now
+
+`g14-sensors`, `g14-asusd` and `palette-gen` used to live in `~/.local/bin` and were
+reached by absolute path (`bash -lc "$HOME/.local/bin/g14-sensors"`,
+`PALETTE_GEN = HOME / ".local/bin/palette-gen"`). They are in `bin/` and are resolved
+relative to the loaded shell now, like every other helper here:
+`Services/G14.qml`'s `sensorsHelper`/`asusdHelper` are `Quickshell.shellDir + "/bin/…"`,
+and `bin/zephyr-theme`'s `PALETTE_GEN` is `Path(__file__).resolve().parent /
+"palette-gen"`. So a moved or duplicated checkout runs its own copies rather than
+whichever version is on PATH.
+
+- **`~/.local/bin/g14-sensors`, `g14-asusd` and `palette-gen` are symlinks into `bin/`**,
+  kept so they are still typeable at a prompt. Nothing else on the machine referenced
+  them (checked), so they exist for convenience — but a `git mv` inside `bin/` breaks
+  them and they must be repointed by hand. `palette-gen`'s three
+  `.pre-*-20260808` backups are untouched and are still real files in `~/.local/bin`.
+- `Path(__file__).resolve()` in `zephyr-theme` follows the symlink back to the checkout,
+  so running it as `zephyr-theme` from PATH resolves the same `palette-gen`.
+- The `bash -lc` wrapper G14 used is gone. It was only there to expand `$HOME`; the
+  scripts are `#!/usr/bin/env python3` and exec directly, which is one less process
+  every three seconds.
+- **`bin/` is not in `bin/zephyr-greeter`'s `COPY` list**, so the greeter's tree has no
+  `bin/`. That is fine and was already true of `Theming`/`GpuClock`/`BtAgent` — none of
+  those singletons, and not `G14`, is reached from `greeter.qml`. A greeter feature that
+  needs a helper has to add `"bin"` to `COPY`.
+- `__pycache__/` is gitignored now. `zephyr-theme` imports `palette-gen` via
+  `SourceFileLoader`, so it writes `bin/__pycache__/palette-gencpython-*.pyc` on every
+  run, and one stale `.pyc` was already tracked.
 
 ## Checking an icon name before you use it
 
@@ -1353,6 +1383,151 @@ already-open Thunar or file chooser re-read the stylesheet.
 
 To see a GTK3 chooser without going through an app, a six-line PyGObject
 `Gtk.FileChooserDialog` is enough — `zenity` and `gtk3-widget-factory` are not installed.
+
+## GTK windows are translucent, and the ladder is ink over one ground
+
+"Thunar isn't looking very good… the padding on the buttons, the design style doesn't
+fit Zephyr's. Also add transparency effects." Colour was already right (see the two
+sections above); what was left was *construction* and *shape*.
+
+**The fills are ink overlays now, not opaque rungs, and that is what makes transparency
+and the elevation ladder coexist.** `Assets/templates/gtk-apps.css` paints the window
+ground at `alpha(background, {{app_alpha}})` (0.82 by default) and everything on it —
+sidebar, toolbar, status strip, dialog body — is `transparent` or a low-alpha
+`on_surface` overlay (`@zephyr_ink_well` 0.060 → `_header` 0.055 → `_hover` 0.080 →
+`_field` 0.095 → `_rim` 0.130 → `_control` 0.150 → hover 0.230 → press 0.300). This is
+the same construction as `Widgets/Surface.qml`: alpha'd fills over one frosted ground.
+
+- **Do not "simplify" this back to alpha'd rungs.** `ground_rungs()` solves each rung as
+  the colour a shell surface *composites to* over the frosted wallpaper, and the whole
+  ladder spans ~20 levels. Letting 18% of a wallpaper back in lifts the darkest rung by
+  ~8 levels and cannot lift the lightest at all, so a translucent Panel and an opaque
+  Well end up ~3 levels apart and the window reads flat — the exact failure the
+  "Atmospheric surface separation" section records for the shell. An overlay has no
+  ceiling: it lifts whatever it is over, so the steps survive the transparency.
+- The opaque rungs are still used, and still correct, for everything that must be
+  readable over *arbitrary* content: popovers, menus, tooltips, and a disabled fill.
+- `{{app_alpha}}` / `{{app_alpha_field}}` come from `bin/zephyr-theme` (`APP_ALPHA`,
+  `FIELD_STEP`, `--app-alpha`; `1.0` disables transparency). `app_alpha_field` is an
+  *overlay* alpha over the already-translucent ground, so the two compound — which is
+  why it is a constant and not a function of the ground.
+- **The ink is `on_surface`, so in light mode it points the wrong way** (a raised control
+  comes out recessed). The ground ladder is dark-mode only for the same reason.
+- **Wayland gives every GTK3 surface an ARGB visual**, so no restart or RGBA opt-in is
+  needed — a CSS reload is enough. If a window comes out *darker* instead of showing
+  wallpaper, that is the alpha compositing over black, i.e. the one case where the visual
+  is not ARGB.
+- Hairlines went from the opaque `surface_container_high` to `@zephyr_ink_rim`: an opaque
+  rung used as a line is a bright stripe once the ground under it is translucent.
+
+**Shape is the other half.** Two new render tokens, `{{radius_control}}` and
+`{{radius_row}}`, reproduce `Config/Theme.qml`'s ladder (`radiusPanel - 5` / `- 8`,
+floored) because CSS cannot do the arithmetic and because a button sharing the *window's*
+radius reads as a panel. Chrome controls — toolbar and headerbar buttons, and entries —
+are **pills** (`border-radius: 9999px`), which is the shell's own idiom for anything small
+and pressable (`Chip`, `Field`, `IconButton` are all `pill: true`) and which turns a square
+icon button into the circular chip the bar is full of. Dialog and sidebar buttons take
+`{{radius_control}}`; menu items take `{{radius_row}}` with a margin, so a highlight does
+not run edge to edge inside a rounded menu.
+
+- **GTK3 exposes no CSS control over a box's `spacing`**, so the gaps between toolbar
+  buttons are `margin` on the buttons themselves. `.linked` strips take that back:
+  `.linked > button` (0,1,1) outranks `headerbar button` (0,0,2), zeroes the side margins
+  and squares the middles, so a path bar stays one object. That was already true of
+  `.path-bar`; the generic `.linked` rule is what covers Thunar's toolbar groups.
+- `button:hover` is a **step up, not the accent** — §2.6 does not spend solid accent on a
+  pointer resting on a toolbar button. `menuitem:hover` keeps the accent, because a
+  highlighted menu item is a selection.
+- Row height comes from `-GtkTreeView-vertical-separator: 3`, a GtkTreeView *style
+  property*, not from `padding` — padding on `treeview.view` would move the columns.
+- Adwaita's dashed focus rectangle is cleared globally (`* { outline: none }`); focus is an
+  accent rim, as `focusRim` is in the shell.
+
+### Three things the first pass got wrong
+
+- **`transparent` on a CSD titlebar leaves a hole.** GTK3 does *not* paint
+  `window.background` under the titlebar area, so a `headerbar` with no fill of its own
+  shows the desktop behind the window — measured on a `GtkFileChooserDialog` whose header
+  was fully see-through while its body sat at 0.90. A **toolbar** is inside the window and
+  correctly carries no fill; a **titlebar** takes `alpha(background, {{app_alpha}})`
+  itself, in `:hover` / `:focus` / `:backdrop` as well, because Adwaita paints
+  `headerbar:backdrop` from a separate rule and a pseudo-class selector from anywhere else
+  must not be able to out-specify ours.
+- **Adwaita's `paned > separator.wide` is a 5px node with a fill**, and Thunar's side pane
+  uses it — so a rule that paints the separator draws a five-pixel band down the window
+  where a hairline belongs ("this border seems to be too thick"). Both variants are
+  `min-width: 1px` and unpainted now: the sidebar is the ground, the file view is a rung
+  above it, and the boundary is carried by the fill step like every other edge in the
+  shell. `-GtkPaned-handle-size` does the same job and is deliberately unused — GTK 3.24
+  prints a deprecation warning for it into every application's stderr.
+- **A bare `menuitem:hover` is the one accent fill in that file that can land on chrome**,
+  so it is qualified by the menu around it (`menu menuitem:hover`, `popover menuitem`,
+  `menubar > menuitem`). The scrollbar slider gave up the accent for a brighter ink at the
+  same time: a hovered slider is not one of §2.6's four.
+
+**A dialog is opaque, and its background box is not the window.** Two more corrections,
+both specific to the pop-out file picker:
+
+- Transparency belongs to a window you live in, not to one that appears over whatever you
+  were reading — 18% of someone's editor coming through a file list is noise in the one
+  place that has to be read fast. `dialog` / `messagedialog` (and the `window.dialog`
+  spellings) take the ground **opaque**. The ink overlays inside are relative, so the
+  ladder is unchanged. Note the selector: `.background` (0,1,0) beats a bare `dialog`
+  (0,0,1) whichever comes last in the file and every GTK toplevel carries that class, so
+  the opaque rule has to spell `dialog.background` — matching specificity, not order.
+- **A radius on the toplevel rounds the body, not the window.** GTK3 gives the toplevel's
+  background box the content area *below* the titlebar (the same fact that makes a
+  titlebar paint itself), so `dialog { border-radius: 12px }` put two notches a titlebar's
+  height down from the real corner with the desktop showing through them. `decoration`
+  keeps the full radius — it draws the window's actual shape — and the toplevel keeps only
+  its bottom two corners.
+
+**Which rule painted that? Ask GTK, don't screenshot.** A `Gtk.CssProvider` at
+`PRIORITY_USER` plus a real widget tree answers "what colour does this node resolve to,
+in this state" exactly, in about a second, for any node in any stock GTK dialog:
+
+```python
+import gi; gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, Gdk, Gio
+Gtk.Settings.get_default().set_property("gtk-theme-name", "Adwaita")   # what the portal gets
+Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+prov = Gtk.CssProvider(); prov.load_from_file(Gio.File.new_for_path('/home/akaswan/.config/gtk-3.0/gtk.css'))
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+d = Gtk.FileChooserDialog(title="Open File", action=Gtk.FileChooserAction.OPEN, use_header_bar=True)
+d.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Open", Gtk.ResponseType.OK); d.realize()
+def walk(w):
+    ctx = w.get_style_context()
+    print(ctx.get_path().to_string(), ctx.get_background_color(Gtk.StateFlags.PRELIGHT).to_string())
+    if isinstance(w, Gtk.Container): [walk(c) for c in w.get_children()]
+walk(d)
+```
+
+`realize()` without `show()` is enough, so nothing appears on the user's screen. Two
+limits: `get_background_color` is blind to `background-image` (Adwaita paints headerbars,
+buttons and entries with a gradient there — hence `background-image: none` everywhere in
+the template), and it cannot tell you which *rule* won, only the value. For the rule,
+extract the compiled Adwaita CSS and read it: it is a minified string inside
+`/usr/lib/libgtk-3.so.0.*`, findable with a printable-run scan, and worth knowing that it
+uses **literals** (`#cdc7c2`, `#3584e4`) and references `@`-names essentially never — so an
+unexpected accent-coloured node is coming from *this* repo's CSS, never from the theme.
+
+**Verify this without a screenshot.** GTK reports CSS parse errors to a signal, so the
+whole rendered file can be checked in a second — and a single bad declaration silently
+drops one rule, which is invisible until someone opens the right dialog:
+
+```python
+import gi; gi.require_version('Gtk', '3.0')
+from gi.repository import Gtk, Gio
+p = Gtk.CssProvider()
+p.connect('parsing-error', lambda prov, sec, err: print(sec.get_start_line() + 1, err.message))
+p.load_from_file(Gio.File.new_for_path('/home/akaswan/.config/gtk-3.0/gtk.css'))
+```
+
+To re-render with the *real* ground arguments (which a bare `render` does not have — see
+`Services/Theming.qml`'s `groundArgs`), ask the shell rather than reconstructing them:
+`qs ipc -c zephyr call shell wallpaper "$(current wallpaper path)"` regenerates from the
+same image, which is deterministic, and re-renders every target. Restart the three portal
+units afterwards if a file dialog is what is being judged.
 
 ## The file-picker dialog is not the file manager
 

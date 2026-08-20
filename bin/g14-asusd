@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Emit a JSON snapshot of asusd state: profiles, charge limit, fan curves,
+and asus-armoury firmware attributes.
+
+Deliberately separate from `g14-sensors`. That one polls sysfs every few
+seconds for the bar pill; this one spawns ~a dozen busctl/asusctl processes and
+covers state that changes rarely, so the plugin polls it far less often.
+
+Everything here works unprivileged - asusd authorises the active session, so no
+polkit prompt and no root.
+"""
+
+import json
+import re
+import subprocess
+
+BUS = "xyz.ljones.Asusd"
+ARMOURY_IFACE = "xyz.ljones.AsusArmoury"
+ARMOURY_BASE = "/xyz/ljones/asus_armoury"
+
+
+def run(cmd, timeout=5):
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return res.stdout if res.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def asusd_present():
+    out = run(["busctl", "--system", "list", "--no-pager"])
+    return bool(out and BUS in out)
+
+
+def armoury_nodes():
+    """Attribute node names under the asus_armoury object path."""
+    out = run(["busctl", "--system", "tree", BUS, "--no-pager"])
+    if not out:
+        return []
+    names = set()
+    for line in out.splitlines():
+        m = re.search(r"/xyz/ljones/asus_armoury/([A-Za-z0-9_]+)\s*$", line.strip())
+        if m:
+            names.add(m.group(1))
+    return sorted(names)
+
+
+def armoury():
+    """Firmware attributes with their current value and permitted range.
+
+    These are writable over D-Bus (Properties.Set on CurrentValue), which is how
+    the plugin adjusts power limits without shelling out.
+    """
+    out = {}
+    for node in armoury_nodes():
+        raw = run([
+            "busctl", "--system", "--json=short", "call", BUS,
+            f"{ARMOURY_BASE}/{node}", "org.freedesktop.DBus.Properties",
+            "GetAll", "s", ARMOURY_IFACE,
+        ])
+        if not raw:
+            continue
+        try:
+            props = json.loads(raw)["data"][0]
+        except (ValueError, KeyError, IndexError):
+            continue
+
+        def val(key):
+            entry = props.get(key)
+            return entry.get("data") if isinstance(entry, dict) else None
+
+        out[node] = {
+            "name": val("Name"),
+            "current": val("CurrentValue"),
+            "min": val("MinValue"),
+            "max": val("MaxValue"),
+            "default": val("DefaultValue"),
+            "increment": val("ScalarIncrement"),
+            "possible": val("PossibleValues") or [],
+            "path": f"{ARMOURY_BASE}/{node}",
+        }
+    return out
+
+
+def charge_limit():
+    out = run(["asusctl", "battery", "info"])
+    if not out:
+        return None
+    m = re.search(r"(\d+)\s*%", out)
+    return int(m.group(1)) if m else None
+
+
+def profiles():
+    # `profile get` carries the active profile AND the per-power-source
+    # defaults; `profile list` is only the list of names.
+    active = ac_profile = battery_profile = None
+    out = run(["asusctl", "profile", "get"])
+    if out:
+        m = re.search(r"Active profile:\s*(\S+)", out)
+        if m:
+            active = m.group(1)
+        m = re.search(r"^AC profile\s+(\S+)", out, re.MULTILINE)
+        if m:
+            ac_profile = m.group(1)
+        m = re.search(r"^Battery profile\s+(\S+)", out, re.MULTILINE)
+        if m:
+            battery_profile = m.group(1)
+
+    available = []
+    out = run(["asusctl", "profile", "list"])
+    if out:
+        for line in out.splitlines():
+            line = line.strip()
+            if re.fullmatch(r"[A-Za-z]+", line):
+                available.append(line)
+
+    return {
+        "active": active,
+        "available": available,
+        "ac": ac_profile,
+        "battery": battery_profile,
+    }
+
+
+def curves_for_profile(profile):
+    """Per-fan curves asusd has STORED for one profile.
+
+    asusd keeps an independent 8-point curve per fan PER PROFILE, and they differ
+    substantially (Quiet tops the CPU fan at ~37%, Performance at ~73%). Only the
+    active profile's curves can actually be running, and only when `enabled`.
+    `g14-sensors` reports what is loaded in hwmon, which differs whenever custom
+    curves are off.
+
+    Output of `--mod-profile` is RON-ish:
+        ( fan: CPU, pwm: (12, 28, ...), temp: (43, 69, ...), enabled: true, )
+    pwm is 0-255.
+    """
+    out = run(["asusctl", "fan-curve", "--mod-profile", profile])
+    if not out:
+        return {}
+
+    curves = {}
+    pattern = (r"fan:\s*(\w+),\s*pwm:\s*\(([^)]*)\),\s*"
+               r"temp:\s*\(([^)]*)\),\s*enabled:\s*(true|false)")
+    for m in re.finditer(pattern, out):
+        fan = m.group(1).lower()
+        try:
+            pwms = [int(x.strip()) for x in m.group(2).split(",") if x.strip()]
+            temps = [int(x.strip()) for x in m.group(3).split(",") if x.strip()]
+        except ValueError:
+            continue
+        points = [
+            {"temp": t, "pwm": p, "pct": round(100 * p / 255)}
+            for t, p in zip(temps, pwms)
+        ]
+        curves[fan] = {"enabled": m.group(4) == "true", "points": points}
+    return curves
+
+
+def fan_curves(profile_names):
+    """Stored curves keyed by profile name, so the UI can show all of them."""
+    return {name: curves_for_profile(name) for name in profile_names}
+
+
+AURA_IFACE = "xyz.ljones.Aura"
+SLASH_IFACE = "xyz.ljones.Slash"
+AURA_BASE = "/xyz/ljones/aura"
+
+
+def aura_nodes():
+    """Objects under /xyz/ljones/aura. Note the Slash ledbar lives here too,
+    distinguished by interface rather than path."""
+    out = run(["busctl", "--system", "tree", BUS, "--no-pager"])
+    if not out:
+        return []
+    names = set()
+    for line in out.splitlines():
+        m = re.search(r"/xyz/ljones/aura/([A-Za-z0-9_]+)\s*$", line.strip())
+        if m:
+            names.add(m.group(1))
+    return sorted(names)
+
+
+def props(path, iface):
+    raw = run(["busctl", "--system", "--json=short", "call", BUS, path,
+               "org.freedesktop.DBus.Properties", "GetAll", "s", iface])
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)["data"][0]
+    except (ValueError, KeyError, IndexError):
+        return None
+    return {k: v.get("data") for k, v in data.items() if isinstance(v, dict)}
+
+
+def lighting():
+    """Keyboard (Aura) and Slash ledbar state.
+
+    Both are USB HID devices exposed under /xyz/ljones/aura; the Slash one
+    implements xyz.ljones.Slash rather than xyz.ljones.Aura, which is why
+    grepping the object tree for "slash" finds nothing.
+    """
+    out = {"keyboard": None, "slash": None}
+    for node in aura_nodes():
+        path = f"{AURA_BASE}/{node}"
+        kb = props(path, AURA_IFACE)
+        if kb is not None:
+            mode_data = kb.get("LedModeData") or []
+            colour = mode_data[2] if len(mode_data) > 2 else None
+            out["keyboard"] = {
+                "path": path,
+                "brightness": kb.get("Brightness"),
+                "brightness_levels": kb.get("SupportedBrightness") or [],
+                "mode": kb.get("LedMode"),
+                # Full struct fields, so writing a colour can preserve everything
+                # else rather than forcing the mode back to Static.
+                "zone": mode_data[1] if len(mode_data) > 1 else 0,
+                "colour2": mode_data[3] if len(mode_data) > 3 else [0, 0, 0],
+                "speed": mode_data[4] if len(mode_data) > 4 else "Med",
+                "direction": mode_data[5] if len(mode_data) > 5 else "Right",
+                # SupportedBasicModes is the authority on what LedMode accepts;
+                # AllModeData disagrees (it lists 9, which asusd rejects).
+                "modes": kb.get("SupportedBasicModes") or [],
+                "colour": colour,
+            }
+            continue
+
+        sl = props(path, SLASH_IFACE)
+        if sl is not None:
+            out["slash"] = {
+                "path": path,
+                "enabled": sl.get("Enabled"),
+                "brightness": sl.get("Brightness"),
+                "mode": sl.get("Mode"),
+                "interval": sl.get("Interval"),
+                "show_on_battery": sl.get("ShowOnBattery"),
+                "show_on_lid_closed": sl.get("ShowOnLidClosed"),
+                "show_on_boot": sl.get("ShowOnBoot"),
+                "show_on_sleep": sl.get("ShowOnSleep"),
+                "show_on_shutdown": sl.get("ShowOnShutdown"),
+                "show_battery_warning": sl.get("ShowBatteryWarning"),
+            }
+    return out
+
+
+def main():
+    if not asusd_present():
+        print(json.dumps({"available": False}))
+        return
+
+    profs = profiles()
+    print(json.dumps({
+        "available": True,
+        "charge_limit": charge_limit(),
+        "profiles": profs,
+        # Keyed by profile name: asusd stores an independent curve set per profile.
+        "fan_curves": fan_curves(profs.get("available") or []),
+        "armoury": armoury(),
+        "lighting": lighting(),
+    }))
+
+
+if __name__ == "__main__":
+    main()

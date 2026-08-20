@@ -8,7 +8,7 @@ import Quickshell.Io
 // used to produce (`colors.dark` / `colors.light` + `dank16`), because that
 // shape is good and every one of the existing matugen templates already
 // consumes it -- but written by Zephyr's own engine now (Services/Theming.qml
-// driving ~/.local/bin/palette-gen), into Zephyr's own cache. SPEC §4.13:
+// driving bin/palette-gen), into Zephyr's own cache. SPEC §4.13:
 // replace the source, not the shape.
 //
 // Watched rather than read once, so a theme, wallpaper or light/dark change

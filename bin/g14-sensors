@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""Emit a single JSON snapshot of ROG Zephyrus G14 (GA403) sensors and state.
+
+Read-only and unprivileged. Intended to be polled by the g14Control DMS plugin.
+
+hwmon indices are not stable across boots, so every sensor is located by its
+`name` attribute rather than a hardcoded path.
+
+The discrete GPU is deliberately NOT queried for its temperature.  nvidia-smi
+pulls the card out of D3cold; worse, polling it while the card is winding down
+keeps it active indefinitely.  A missing dGPU temperature is preferable to
+burning battery just to render a number.
+"""
+
+import glob
+import json
+import os
+import subprocess
+
+HWMON = "/sys/class/hwmon"
+ASUS_WMI = "/sys/devices/platform/asus-nb-wmi"
+BAT = "/sys/class/power_supply/BAT1"
+AC = "/sys/class/power_supply/ACAD"
+# UCSI registers one power supply per Type-C connector, online when the partner on
+# that connector is sourcing power into the machine.
+UCSI = "/sys/class/power_supply/ucsi-source-psy-*"
+PANEL = "eDP-1"
+
+
+def read(path, default=None):
+    try:
+        with open(path) as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def read_int(path, default=None):
+    val = read(path)
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def find_hwmon(name):
+    """Return the hwmon directory whose `name` file equals `name`."""
+    for d in sorted(glob.glob(os.path.join(HWMON, "hwmon*"))):
+        if read(os.path.join(d, "name")) == name:
+            return d
+    return None
+
+
+def fans():
+    """Fan speeds keyed by their kernel label (cpu_fan / gpu_fan / mid_fan)."""
+    out = {}
+    d = find_hwmon("asus")
+    if not d:
+        return out
+    for inp in sorted(glob.glob(os.path.join(d, "fan*_input"))):
+        idx = os.path.basename(inp)[3:-6]
+        label = read(os.path.join(d, f"fan{idx}_label")) or f"fan{idx}"
+        out[label] = {
+            "rpm": read_int(inp),
+            "pwm_enable": read_int(os.path.join(d, f"pwm{idx}_enable")),
+        }
+    return out
+
+
+def fan_curves():
+    """8-point fan curves from asus_custom_fan_curve, keyed by fan label.
+
+    Readable unprivileged; writing requires root (see README).
+    pwm values are 0-255.
+    """
+    out = {}
+    d = find_hwmon("asus_custom_fan_curve")
+    if not d:
+        return out
+
+    # The curve device exposes pwmN_* but not fanN_label, so borrow the labels
+    # from the `asus` hwmon where the indices correspond.
+    labels = {}
+    src = find_hwmon("asus")
+    if src:
+        for lf in sorted(glob.glob(os.path.join(src, "fan*_label"))):
+            idx = os.path.basename(lf)[3:-6]
+            labels[idx] = read(lf) or f"fan{idx}"
+
+    for enable in sorted(glob.glob(os.path.join(d, "pwm*_enable"))):
+        idx = os.path.basename(enable)[3:-7]
+        points = []
+        for p in range(1, 9):
+            t = read_int(os.path.join(d, f"pwm{idx}_auto_point{p}_temp"))
+            v = read_int(os.path.join(d, f"pwm{idx}_auto_point{p}_pwm"))
+            if t is None or v is None:
+                continue
+            points.append({"temp": t, "pwm": v, "pct": round(100 * v / 255)})
+
+        out[labels.get(idx, f"fan{idx}")] = {
+            "enable": read_int(enable),
+            "points": points,
+        }
+    return out
+
+
+def temp_from(name, sensor="temp1_input"):
+    d = find_hwmon(name)
+    if not d:
+        return None
+    milli = read_int(os.path.join(d, sensor))
+    return round(milli / 1000) if milli is not None else None
+
+
+def soc_watts():
+    """AMD SoC package power (PPT) off the amdgpu hwmon, in watts.
+
+    Averaged rather than instantaneous (power1_average over power1_input) --
+    this is what asusctl/G-Helper-style "power draw" readouts use, and it's
+    steadier than the raw instant sample. Covers CPU + iGPU package power;
+    updates live regardless of AC or battery, while the battery reading below
+    describes energy entering or leaving the pack itself.
+    """
+    d = find_hwmon("amdgpu")
+    if not d:
+        return None
+    micro = read_int(os.path.join(d, "power1_average")) or read_int(os.path.join(d, "power1_input"))
+    return round(micro / 1e6, 1) if micro is not None else None
+
+
+def nvme_temps():
+    d = find_hwmon("nvme")
+    if not d:
+        return []
+    vals = []
+    for inp in sorted(glob.glob(os.path.join(d, "temp*_input"))):
+        milli = read_int(inp)
+        if milli is not None:
+            vals.append(round(milli / 1000))
+    return vals
+
+
+def find_dgpu():
+    """Locate the NVIDIA display-class PCI device, if present on the bus."""
+    for d in sorted(glob.glob("/sys/bus/pci/devices/*")):
+        if read(os.path.join(d, "vendor")) != "0x10de":
+            continue
+        if read(os.path.join(d, "class")) != "0x030000":
+            continue
+        return d
+    return None
+
+
+def dgpu():
+    d = find_dgpu()
+    if d is None:
+        # Removed from the bus - supergfxctl is in Integrated mode.
+        return {
+            "present": False, "state": "absent", "power_state": None, "temp": None,
+            "suspended_ms": None, "active_ms": None, "suspended_pct": None,
+        }
+
+    state = read(os.path.join(d, "power/runtime_status"))
+    pstate = read(os.path.join(d, "power_state"))
+    temp = None
+
+    # Runtime-PM accounting. A dGPU that never suspends is burning several watts;
+    # this ratio is the fastest way to spot something holding it awake.
+    susp = read_int(os.path.join(d, "power/runtime_suspended_time"))
+    act = read_int(os.path.join(d, "power/runtime_active_time"))
+    susp_pct = None
+    if susp is not None and act is not None and (susp + act) > 0:
+        susp_pct = round(100 * susp / (susp + act))
+
+    # Do not invoke nvidia-smi here.  This script is polled every few seconds
+    # by the shell, so an NVML query would prevent runtime PM from ever putting
+    # a just-freed dGPU into D3.  Keep the value null rather than waking it.
+
+    # Whether a display is wired to THIS card. An attached output legitimately
+    # holds the dGPU out of D3cold, so it is the difference between "something is
+    # wasting power" and "your monitor needs it".
+    driving_display = False
+    for conn in glob.glob(os.path.join(d, "drm/card*/card*-*/status")):
+        if (read(conn) or "").strip() == "connected":
+            driving_display = True
+            break
+
+    return {
+        "present": True, "state": state, "power_state": pstate, "temp": temp,
+        "suspended_ms": susp, "active_ms": act, "suspended_pct": susp_pct,
+        "driving_display": driving_display,
+    }
+
+
+def power_source():
+    """Which of the three ways this machine can be powered: barrel, usbc, battery.
+
+    USB-C is tested FIRST and positively, off the UCSI connector supplies.  That
+    ordering is what makes the answer independent of a question this machine does
+    not answer directly: whether ACAD -- the generic ACPI adapter -- is raised by a
+    Type-C charger or only by the barrel jack.  Either way, a USB-C source is named
+    by its own connector before ACAD is consulted, so both readings give the same
+    three answers.
+
+    Barrel *and* USB-C attached at once reports as usbc.  Nothing distinguishes
+    them at that point, and it is the lower power budget of the two.
+    """
+    for d in sorted(glob.glob(UCSI)):
+        if read_int(os.path.join(d, "online")) == 1:
+            return "usbc"
+    if read_int(os.path.join(AC, "online")) == 1:
+        return "barrel"
+    return "battery"
+
+
+def battery():
+    status = read(os.path.join(BAT, "status"))
+    cur = read_int(os.path.join(BAT, "current_now"), 0) or 0
+    volt = read_int(os.path.join(BAT, "voltage_now"), 0) or 0
+    # `current_now` is the battery-pack current on this model, whether energy is
+    # entering or leaving it.  The panel presents the same magnitude as either
+    # CHARGE RATE or DRAW, so suppress it only when the driver has no current
+    # reading at all—not merely while the pack is charging.
+    watts = round(abs(cur) * volt / 1e12, 2) if cur and volt else 0.0
+
+    now = read_int(os.path.join(BAT, "charge_now"))
+    full = read_int(os.path.join(BAT, "charge_full"))
+    design = read_int(os.path.join(BAT, "charge_full_design"))
+
+    # Health: how much of the original design capacity the pack still holds.
+    health = round(100 * full / design, 1) if full and design else None
+
+    # Hours remaining, from charge counters rather than a percentage delta.
+    hours = None
+    if cur > 0:
+        if status == "Discharging" and now is not None:
+            hours = round(now / cur, 2)
+        elif status == "Charging" and now is not None and full is not None:
+            hours = round(max(0, full - now) / cur, 2)
+
+    cycles = read_int(os.path.join(BAT, "cycle_count"))
+
+    return {
+        "capacity": read_int(os.path.join(BAT, "capacity")),
+        "status": status,
+        "watts": watts,
+        "on_ac": read_int(os.path.join(AC, "online")) == 1,
+        "source": power_source(),
+        # ENODATA until something sets it, so this is legitimately null sometimes.
+        "charge_limit": read_int(os.path.join(BAT, "charge_control_end_threshold")),
+        "charge_now_uah": now,
+        "charge_full_uah": full,
+        "charge_design_uah": design,
+        "health_pct": health,
+        "hours_remaining": hours,
+        # This firmware reports 0; treat 0 as "not reported" rather than "new".
+        "cycle_count": cycles if cycles else None,
+        "capacity_level": read(os.path.join(BAT, "capacity_level")),
+        "technology": read(os.path.join(BAT, "technology")),
+    }
+
+
+def platform():
+    return {
+        "profile": read("/sys/firmware/acpi/platform_profile"),
+        "profile_choices": (read("/sys/firmware/acpi/platform_profile_choices") or "").split(),
+        "throttle_policy": read_int(os.path.join(ASUS_WMI, "throttle_thermal_policy")),
+        "dgpu_disable": read_int(os.path.join(ASUS_WMI, "dgpu_disable")),
+        "gpu_mux_mode": read_int(os.path.join(ASUS_WMI, "gpu_mux_mode")),
+    }
+
+
+def outputs():
+    """Every connected output with its refresh-rate options, via niri IPC.
+
+    Covers external displays too, not just the internal panel - the dock monitor
+    typically offers far more rates than the laptop.
+    """
+    try:
+        res = subprocess.run(["niri", "msg", "-j", "outputs"],
+                             capture_output=True, text=True, timeout=3)
+        if res.returncode != 0:
+            return []
+        data = json.loads(res.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+    result = []
+    for name, out in sorted((data or {}).items()):
+        if not isinstance(out, dict):
+            continue
+        modes = out.get("modes") or []
+        idx = out.get("current_mode")
+        cur = modes[idx] if isinstance(idx, int) and 0 <= idx < len(modes) else None
+        if not cur:
+            continue
+
+        w, h = cur.get("width"), cur.get("height")
+        # Only rates at the current resolution are useful for a rate toggle.
+        # Keep niri's exact mode string per rate: it reports 60001 mHz, and a
+        # rounded "60" matches no mode when setting it back.
+        by_rate = {}
+        for m in modes:
+            rr = m.get("refresh_rate")
+            if m.get("width") != w or m.get("height") != h or not rr:
+                continue
+            by_rate.setdefault(round(rr / 1000), f"{w}x{h}@{rr / 1000:.3f}")
+
+        result.append({
+            "name": name,
+            "internal": name == PANEL,
+            "width": w,
+            "height": h,
+            "current_hz": round(cur["refresh_rate"] / 1000),
+            "rates": sorted(by_rate),
+            "modes": by_rate,
+        })
+    return result
+
+
+def main():
+    print(json.dumps({
+        "model": read("/sys/class/dmi/id/product_name"),
+        "cpu_temp": temp_from("k10temp"),
+        "igpu_temp": temp_from("amdgpu"),
+        "soc_watts": soc_watts(),
+        "board_temp": temp_from("acpitz_0"),
+        "nvme_temps": nvme_temps(),
+        "fans": fans(),
+        "fan_curves": fan_curves(),
+        "dgpu": dgpu(),
+        "battery": battery(),
+        "platform": platform(),
+        "outputs": outputs(),
+    }))
+
+
+if __name__ == "__main__":
+    main()

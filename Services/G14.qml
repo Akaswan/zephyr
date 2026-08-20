@@ -4,10 +4,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// ROG Zephyrus G14 (GA403) sensors and asusd control, via two helper scripts that
-// already exist on this machine: g14-sensors (fast, unprivileged, sysfs-only --
-// CPU/fan/battery/dGPU state) and g14-asusd (slow, busctl/asusctl -- profiles,
-// firmware power-limit attributes, keyboard/Slash lighting, stored fan curves).
+// ROG Zephyrus G14 (GA403) sensors and asusd control, via two helper scripts in this
+// repo's own bin/: g14-sensors (fast, unprivileged, sysfs-only -- CPU/fan/battery/dGPU
+// state) and g14-asusd (slow, busctl/asusctl -- profiles, firmware power-limit
+// attributes, keyboard/Slash lighting, stored fan curves).
 //
 // The split is a battery decision as much as a code-organisation one (SPEC §3): the
 // cheap one runs every three seconds for the bar pill, the expensive one -- which
@@ -27,6 +27,12 @@ Singleton {
     // laid over the top -- see "optimistic writes".
     property var sensorsRaw: ({})
     property var asusdRaw: ({})
+
+    // Resolved from the loaded shell rather than from PATH or $HOME, for the reason
+    // Theming/GpuClock/BtAgent do the same: the helpers ship with this repo, so a moved
+    // or duplicated checkout runs its own copy instead of whichever one is on PATH.
+    readonly property string sensorsHelper: Quickshell.shellDir + "/bin/g14-sensors"
+    readonly property string asusdHelper: Quickshell.shellDir + "/bin/g14-asusd"
 
     readonly property var sensors: root.withClaims("sensors", root.sensorsRaw)
     readonly property var asusd: root.withClaims("asusd", root.asusdRaw)
@@ -184,7 +190,7 @@ Singleton {
     // ---- reads ----
     Process {
         id: sensorsProc
-        command: ["bash", "-lc", "$HOME/.local/bin/g14-sensors"]
+        command: [root.sensorsHelper]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
@@ -199,7 +205,7 @@ Singleton {
 
     Process {
         id: asusdProc
-        command: ["bash", "-lc", "$HOME/.local/bin/g14-asusd"]
+        command: [root.asusdHelper]
         stdout: StdioCollector {
             onStreamFinished: {
                 try {

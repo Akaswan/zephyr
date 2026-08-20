@@ -3,7 +3,7 @@
 
 Two jobs, deliberately in one place rather than in the shell:
 
-1. *Produce* the palette. Wraps ~/.local/bin/palette-gen, which already does the
+1. *Produce* the palette. Wraps bin/palette-gen beside it, which already does the
    wallpaper -> Material-role-JSON work (downsample with ImageMagick, k-means the
    pixels, pick primary/secondary/tertiary by population x vividness, derive a
    neutral ramp, stamp out dark+light). It is imported as a module rather than
@@ -48,7 +48,10 @@ import sys
 from pathlib import Path
 
 HOME = Path.home()
-PALETTE_GEN = HOME / ".local/bin/palette-gen"
+HERE = Path(__file__).resolve().parent
+# palette-gen lives beside this script, so a moved checkout stays self-contained and
+# `render` in the greeter's root-installed copy of the tree resolves its own.
+PALETTE_GEN = HERE / "palette-gen"
 TEMPLATES = Path("/usr/share/quickshell/dms/matugen/templates")
 # First-party supplements live with Zephyr rather than in DMS's system-owned
 # template directory. They are appended after a target's base template, which
@@ -1013,11 +1016,17 @@ def rebuild_dank16(palette: dict, ground: str | None = None) -> None:
     if not bg or not fg:
         return
 
-    # The family's chroma follows the accent's, a shade under it. Clamped, because a
+    # The family's chroma follows the accent's, a hair under it. Clamped, because a
     # wallpaper with no colour in it would otherwise hand back a grey syntax set and a
     # very saturated one would hand back a garish one.
+    #
+    # 0.96 and not the 0.85 this started at, and the reason is worth keeping: a glyph is
+    # not a swatch. A syntax colour is delivered as a one-pixel-wide stroke, so most of
+    # what reaches the eye is an antialiased blend with the ground and the token reads
+    # softer than the same colour in a block. Judged on a real buffer rather than on a
+    # palette strip, the family wants to sit level with the accent rather than under it.
     accent = colors.get("primary")
-    chroma = max(0.060, min(0.105, (_oklch_of(accent)[1] if accent else 0.10) * 0.85))
+    chroma = max(0.070, min(0.105, (_oklch_of(accent)[1] if accent else 0.10) * 0.96))
 
     # One lightness for all six: the mean of what each hue needs to reach the target,
     # so the family is even *and* the set as a whole sits where it was asked to.
@@ -1218,7 +1227,8 @@ def palette_for_targets(palette: dict, tint: float, lift: float,
 # The grammar the installed templates actually use, and nothing more:
 #   {{colors.<role>.<default|dark|light>.<hex|hex_stripped|red|green|blue>}}
 #   {{dank16.color<N>.<default|dark|light>.<same fields>}}
-#   {{ is_dark_mode }}   {{image}}   {{radius}}
+#   {{ is_dark_mode }}   {{image}}   {{radius}}   {{radius_control}}   {{radius_row}}
+#   {{app_alpha}}   {{app_alpha_field}}
 #
 # `default` resolves to whichever mode is being rendered, which is what matugen
 # does and is why one template covers both.
@@ -1227,13 +1237,41 @@ def palette_for_targets(palette: dict, tint: float, lift: float,
 # geometry-corner-radius, so a GTK dialog's corners can match the windows around it
 # rather than being a second opinion about the same desktop. Only the first-party
 # templates in Assets/templates use it; the DMS-installed ones never mention it.
+#
+# {{radius_control}} and {{radius_row}} are the other two rungs of Config/Theme.qml's
+# radius ladder, computed here by the same arithmetic (`radiusPanel - 5` and `- 8`,
+# floored) because CSS cannot do it and because a button that shares the *window's*
+# radius reads as a panel rather than as a control. Same reason the shell has four.
+#
+# {{app_alpha}} / {{app_alpha_field}} are the transparency pair. An application window
+# is not blurred -- what shows through is sharp wallpaper -- so these are much closer
+# to opaque than the shell's own fills, and they are two numbers rather than one for
+# the reason the shell's ladder is: the chrome is the most translucent thing in the
+# window and the content field steps up from it. `app_alpha_field` is the *overlay*
+# alpha of the field over the already-translucent ground, so the two compound: at the
+# defaults a file view ends up ~92% opaque against chrome at 82%.
 PLACEHOLDER = re.compile(
     r"\{\{\s*(colors|dank16)\.([A-Za-z0-9_]+)\.(default|dark|light)\.(hex|hex_stripped|red|green|blue)\s*\}\}"
 )
-SIMPLE = re.compile(r"\{\{\s*(is_dark_mode|image|radius|ui_theme)\s*\}\}")
+SIMPLE = re.compile(
+    r"\{\{\s*(is_dark_mode|image|radius|radius_control|radius_row"
+    r"|app_alpha|app_alpha_field|ui_theme)\s*\}\}"
+)
+
+# How opaque an application window's chrome is, and how far its content field
+# closes the remaining gap to solid. See the note above PLACEHOLDER.
+APP_ALPHA = 0.82
+FIELD_STEP = 0.45
 
 
-def render(text: str, palette: dict, mode: str, image: str, radius: int = 12) -> str:
+def render(
+    text: str,
+    palette: dict,
+    mode: str,
+    image: str,
+    radius: int = 12,
+    app_alpha: float = APP_ALPHA,
+) -> str:
     def group(kind: str, variant: str) -> dict:
         want = mode if variant == "default" else variant
         if kind == "colors":
@@ -1263,6 +1301,19 @@ def render(text: str, palette: dict, mode: str, image: str, radius: int = 12) ->
             return "true" if mode == "dark" else "false"
         if key == "radius":
             return str(int(radius))
+        if key == "radius_control":
+            return str(max(4, int(radius) - 5))
+        if key == "radius_row":
+            return str(max(3, int(radius) - 8))
+        if key == "app_alpha":
+            return f"{max(0.0, min(1.0, app_alpha)):.3f}"
+        if key == "app_alpha_field":
+            # The field is painted OVER the translucent ground, so the two alphas
+            # compound: 1 - (1 - field)(1 - ground). This is the overlay that lands
+            # the field's total opacity FIELD_STEP of the way from the ground's to
+            # solid -- which, because the composition is multiplicative, is that
+            # fraction itself and does not depend on the ground at all.
+            return f"{FIELD_STEP:.3f}"
         # VS Code's base-theme name for the mode, for the extension manifest.
         if key == "ui_theme":
             return "vs-dark" if mode == "dark" else "vs"
@@ -1359,7 +1410,8 @@ def find_template(name: str) -> Path | None:
     return None
 
 
-def render_targets(palette: dict, mode: str, targets: list[str], image: str, radius: int = 12) -> list[str]:
+def render_targets(palette: dict, mode: str, targets: list[str], image: str,
+                   radius: int = 12, app_alpha: float = APP_ALPHA) -> list[str]:
     written = []
     for name in targets:
         spec = TARGETS.get(name)
@@ -1382,7 +1434,7 @@ def render_targets(palette: dict, mode: str, targets: list[str], image: str, rad
         if spec.get("install") == "vscode":
             ensure_vscode_extension(mode)
 
-        body = render(tmpl.read_text(), palette, mode, image, radius)
+        body = render(tmpl.read_text(), palette, mode, image, radius, app_alpha)
 
         # DMS's GTK templates define the standard colour roles, which is enough
         # for Adwaita-derived applications. Some GTK3 themes (including the ones
@@ -1395,7 +1447,8 @@ def render_targets(palette: dict, mode: str, targets: list[str], image: str, rad
             if not append.exists():
                 print(f"zephyr-theme: template missing: {append}", file=sys.stderr)
             else:
-                body += "\n\n" + render(append.read_text(), palette, mode, image, radius)
+                body += "\n\n" + render(append.read_text(), palette, mode, image, radius,
+                                         app_alpha)
 
         outs = [Path(p).expanduser() for p in spec["out"]]
         if name == "firefox":
@@ -1423,7 +1476,8 @@ def render_targets(palette: dict, mode: str, targets: list[str], image: str, rad
             if side.exists() and not regenerate:
                 continue
             side.parent.mkdir(parents=True, exist_ok=True)
-            side.write_text(render(content, palette, mode, image, radius) if regenerate else content)
+            side.write_text(render(content, palette, mode, image, radius, app_alpha)
+                            if regenerate else content)
             written.append(str(side))
 
         # Nudge already-running consumers that only re-read on a settings change. The
@@ -1467,6 +1521,9 @@ def main() -> None:
     ap.add_argument("--targets", default="")
     ap.add_argument("--radius", type=int, default=12,
                    help="corner radius for templates that draw chrome ({{radius}})")
+    ap.add_argument("--app-alpha", type=float, default=APP_ALPHA,
+                   help="how opaque an application window's chrome is ({{app_alpha}}); "
+                        "1.0 disables transparency")
     ap.add_argument("--dark-tint", type=float, default=0.0,
                    help="pull the dark palette's grounds toward black, 0..1 (Style.darkTint)")
     ap.add_argument("--dark-lift", type=float, default=0.0,
@@ -1521,7 +1578,8 @@ def main() -> None:
         fills = [f for f in args.ground_fills.split(",") if f]
         for_targets = palette_for_targets(palette, args.dark_tint, args.dark_lift,
                                           fills, args.ground_frost, args.image or "")
-        written = render_targets(for_targets, args.mode, targets, args.image or "", args.radius)
+        written = render_targets(for_targets, args.mode, targets, args.image or "", args.radius,
+                                 args.app_alpha)
         for p in written:
             print(p)
 

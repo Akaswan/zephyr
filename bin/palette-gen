@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""Generate a Material-role color palette (dark+light) from a wallpaper image.
+
+Pipeline: downsample the image with ImageMagick -> cluster pixels into a
+handful of dominant colors -> pick a warm "primary" seed and a distinct
+"secondary" seed by population * vividness -> derive a low-chroma "neutral"
+seed near the secondary's hue -> stamp out a fixed set of tone stops per
+role, calibrated against a hand-tuned palette (Nord-like cool neutrals +
+wallpaper-warm primary + wallpaper-cool secondary).
+
+No numpy/PIL dependency: raw pixels come from `magick ... rgb:-`.
+"""
+import colorsys
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+CLUSTER_K = 8
+CLUSTER_ITERS = 12
+SAMPLE_SIZE = 120  # resize target, pixels are SAMPLE_SIZE x SAMPLE_SIZE
+
+# Everforest's charcoal is a little greener than its blue/aqua family.  This
+# keeps the neutral ramp wallpaper-relative while preserving that relationship.
+NEUTRAL_HUE_OFFSET = 29  # neutral hue = secondary hue + this, calibrated
+HUE_SEPARATION_MIN = 40  # degrees; how distinct secondary/tertiary must be from others
+
+
+def decode_image(path):
+    proc = subprocess.run(
+        ["magick", str(path), "-resize", f"{SAMPLE_SIZE}x{SAMPLE_SIZE}!", "rgb:-"],
+        capture_output=True, check=True,
+    )
+    data = proc.stdout
+    pixels = [
+        (data[i], data[i + 1], data[i + 2])
+        for i in range(0, len(data) - 2, 3)
+    ]
+    return pixels
+
+
+def dist2(a, b):
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+
+
+def kmeans(pixels, k, iters):
+    # deterministic farthest-point seeding
+    mean = tuple(sum(c[i] for c in pixels) / len(pixels) for i in range(3))
+    centroids = [max(pixels, key=lambda p: dist2(p, mean))]
+    for _ in range(k - 1):
+        centroids.append(
+            max(pixels, key=lambda p: min(dist2(p, c) for c in centroids))
+        )
+
+    assignments = [0] * len(pixels)
+    for _ in range(iters):
+        for i, p in enumerate(pixels):
+            best, bd = 0, None
+            for ci, c in enumerate(centroids):
+                d = dist2(p, c)
+                if bd is None or d < bd:
+                    best, bd = ci, d
+            assignments[i] = best
+
+        sums = [[0, 0, 0, 0] for _ in range(k)]
+        for p, a in zip(pixels, assignments):
+            s = sums[a]
+            s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3] += 1
+        new_centroids = []
+        for ci, s in enumerate(sums):
+            if s[3] == 0:
+                new_centroids.append(centroids[ci])
+            else:
+                new_centroids.append((s[0] / s[3], s[1] / s[3], s[2] / s[3]))
+        centroids = new_centroids
+
+    counts = [0] * k
+    for a in assignments:
+        counts[a] += 1
+    total = len(pixels)
+    return [
+        {"rgb": centroids[i], "population": counts[i] / total}
+        for i in range(k) if counts[i] > 0
+    ]
+
+
+def rgb_to_hsl(rgb):
+    r, g, b = (c / 255 for c in rgb)
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    return h * 360, s, l
+
+
+def hue_dist(a, b):
+    d = abs(a - b) % 360
+    return min(d, 360 - d)
+
+
+POPULATION_GATE = 0.008  # a cluster must cover at least this fraction of pixels
+                          # to be eligible as an accent seed -- below the gate,
+                          # chroma alone can't promote a handful of noise pixels
+MERGE_HUE_THRESH = 18     # degrees; clusters this close in hue...
+MERGE_LIGHT_THRESH = 0.25 # ...and this close in lightness, get grouped as one color
+
+
+def vividness(s, l):
+    return s * (1 - abs(l - 0.5) * 2)
+
+
+# Two selection strategies, same underlying k-means clusters:
+#
+#  vivid  -- chroma-led, population is just a presence gate. Wins on photos
+#            whose charm is one small saturated detail against a drab field
+#            -- what an eyedropper lands on. Reliable: it always lands
+#            somewhere in the right hue family.
+#  merged -- same scoring, but clusters close in hue+lightness are combined
+#            (population-weighted average) first, so a color k-means
+#            fragmented across a gradient isn't outranked by an
+#            unfragmented but truly minor one. Often reads richer when it
+#            works -- but the grouping test doesn't check saturation, so it
+#            can occasionally average a vivid highlight into a much duller
+#            same-hue neighbor and land on the wrong color family entirely.
+def score_vivid(c):
+    return vividness(c["s"], c["l"])
+
+
+ALGORITHMS = {
+    "vivid": score_vivid,
+    "merged": score_vivid,
+}
+
+
+# Below the two selection strategies: several by-hand "personality" variants
+# built on vivid's picks specifically because they're reliable -- vivid never
+# hands back the wrong hue family, so tuning what happens *after* selection
+# is a safe place to chase a warmer or cooler feel. The role table renders
+# every hue-tinted role at a fixed saturation/lightness per role (see
+# build_palette), using only the seed's hue -- so this is a pure hue nudge,
+# nothing else (an earlier version also boosted saturation, but a direct
+# side-by-side of vivid vs. merged-hue on the same wallpaper showed IDENTICAL
+# saturation/lightness for every role -- only the hue differed. That
+# side-by-side is exactly what's calibrated below).
+#
+# Primary and secondary/tertiary get their OWN shift amount, in OPPOSITE
+# directions, because that's what was actually measured: on that wallpaper,
+# merged-hue's primary sat 7.4286 degrees warmer (redder) than vivid's, while
+# its secondary/tertiary (and the neutral ramp, which is just secondary's hue
+# + a fixed offset) sat 5.7143 degrees the *other* way. "warm_strong" is that
+# exact measurement; "warm" is half of it; "cool"/"cool_strong" are its
+# negation, per role.
+#
+# The nudge is a plain signed degree offset, not a "rotate toward an anchor
+# hue" -- that was tried first and breaks when the seed hue sits close to
+# opposite the anchor (an orange ~20 deg primary rotating toward a ~210 deg
+# blue anchor is a coin flip between two ~180-degree arcs, and it can as
+# easily wind up rotating the "short way" through magenta as through blue).
+# A fixed degree offset is monotonic and predictable regardless of where the
+# seed hue starts.
+PRIMARY_SHIFT_STRONG = 7.4286
+SECONDARY_SHIFT_STRONG = 5.7143
+
+WARMTH_VARIANTS = {
+    "warm": {"primary": -PRIMARY_SHIFT_STRONG / 2, "secondary": SECONDARY_SHIFT_STRONG / 2},
+    "warm_strong": {"primary": -PRIMARY_SHIFT_STRONG, "secondary": SECONDARY_SHIFT_STRONG},
+    "cool": {"primary": PRIMARY_SHIFT_STRONG / 2, "secondary": -SECONDARY_SHIFT_STRONG / 2},
+    "cool_strong": {"primary": PRIMARY_SHIFT_STRONG, "secondary": -SECONDARY_SHIFT_STRONG},
+}
+
+
+def apply_warmth(primary, secondary, tertiary, deltas):
+    def shifted(c, d):
+        return {**c, "h": (c["h"] + d) % 360}
+
+    return (
+        shifted(primary, deltas["primary"]),
+        shifted(secondary, deltas["secondary"]),
+        shifted(tertiary, deltas["secondary"]),
+    )
+
+
+def group_by_hue(clusters):
+    order = sorted(range(len(clusters)), key=lambda i: -clusters[i]["population"])
+    used = [False] * len(clusters)
+    groups = []
+    for i in order:
+        if used[i]:
+            continue
+        base = clusters[i]
+        used[i] = True
+        group = [base]
+        for j in order:
+            if used[j]:
+                continue
+            other = clusters[j]
+            if (hue_dist(base["h"], other["h"]) <= MERGE_HUE_THRESH
+                    and abs(base["l"] - other["l"]) <= MERGE_LIGHT_THRESH):
+                used[j] = True
+                group.append(other)
+        groups.append(group)
+    return groups
+
+
+def reduce_average(group):
+    pop = sum(c["population"] for c in group)
+    r = sum(c["rgb"][0] * c["population"] for c in group) / pop
+    g = sum(c["rgb"][1] * c["population"] for c in group) / pop
+    b = sum(c["rgb"][2] * c["population"] for c in group) / pop
+    h, s, l = rgb_to_hsl((r, g, b))
+    return {"rgb": (r, g, b), "population": pop, "h": h, "s": s, "l": l}
+
+
+def extract_seeds(pixels, algo="vivid"):
+    clusters = kmeans(pixels, CLUSTER_K, CLUSTER_ITERS)
+    for c in clusters:
+        h, s, l = rgb_to_hsl(c["rgb"])
+        c["h"], c["s"], c["l"] = h, s, l
+
+    base = [reduce_average(g) for g in group_by_hue(clusters)] if algo == "merged" else clusters
+
+    score_fn = ALGORITHMS[algo]
+    for c in base:
+        c["score"] = score_fn(c)
+
+    candidates = [c for c in base if 0.10 < c["l"] < 0.90 and c["population"] >= POPULATION_GATE]
+    if not candidates:
+        candidates = [c for c in base if 0.10 < c["l"] < 0.90] or base
+
+    primary = max(candidates, key=lambda c: c["score"])
+
+    others = [c for c in candidates if c is not primary]
+    far = [c for c in others if hue_dist(c["h"], primary["h"]) >= HUE_SEPARATION_MIN]
+    if far:
+        secondary = max(far, key=lambda c: c["score"])
+    elif others:
+        secondary = max(others, key=lambda c: c["score"])
+    else:
+        secondary = {"h": (primary["h"] + 180) % 360, "s": primary["s"] * 0.4, "l": primary["l"]}
+
+    # A third role only earns its own identity if it's a real accent in its
+    # own right -- at least half as vivid as secondary -- otherwise a weak,
+    # incidental cluster that merely happens to sit far in hue would hijack
+    # tertiary away from the cleaner default of doubling up on secondary.
+    remaining = [c for c in others if c is not secondary]
+    third = [
+        c for c in remaining
+        if hue_dist(c["h"], primary["h"]) >= HUE_SEPARATION_MIN
+        and hue_dist(c["h"], secondary["h"]) >= HUE_SEPARATION_MIN
+        and c["score"] >= 0.5 * secondary["score"]
+    ]
+    tertiary = max(third, key=lambda c: c["score"]) if third else secondary
+
+    return primary, secondary, tertiary, clusters
+
+
+def hex_from_hsl(h, s, l):
+    r, g, b = colorsys.hls_to_rgb((h % 360) / 360, l, s)
+    return "#{:02x}{:02x}{:02x}".format(
+        round(r * 255), round(g * 255), round(b * 255)
+    )
+
+
+def build_palette(primary, secondary, tertiary):
+    hp, hs2, ht = primary["h"], secondary["h"], tertiary["h"]
+    hn = (hs2 + NEUTRAL_HUE_OFFSET) % 360
+    he = 0.0  # error hue: fixed soft red, independent of wallpaper
+
+    def T(h, s, l):
+        return hex_from_hsl(h, s, l)
+
+    dark = {}
+    light = {}
+
+    # ---- neutral ramp (dark) ----
+    #
+    # Everforest calibration: the background is blue-green charcoal rather
+    # than neutral black and each surface step is deliberately small. Text is
+    # a high-value, low-chroma shade of that same neutral family rather than
+    # pure white, so it remains visually tied to the wallpaper.
+    dark["background"] = dark["surface_dim"] = T(hn, 0.136, 0.159)
+    dark["surface"] = T(hn, 0.135, 0.204)
+    dark["outline_variant"] = dark["background"]
+    dark["surface_container"] = T(hn, 0.133, 0.235)
+    dark["surface_container_high"] = T(hn, 0.116, 0.271)
+    dark["surface_bright"] = T(hn, 0.107, 0.312)
+    dark["surface_container_highest"] = T(hn, 0.087, 0.339)
+    dark["secondary_container"] = dark["surface_bright"]
+    dark["tertiary_container"] = dark["surface_bright"]
+    dark["outline"] = T(hn - 92, 0.048, 0.494)
+    dark["on_background"] = dark["on_surface"] = dark["on_surface_variant"] = T(hn - 16, 0.14, 0.78)
+    dark["inverse_surface"] = dark["on_background"]
+    dark["inverse_on_surface"] = dark["background"]
+
+    # ---- accent (primary/secondary/tertiary) ----
+    dark["primary"] = T(hp, 0.675, 0.698)
+    dark["primary_container"] = T(hp - 13, 0.117, 0.284)
+    dark["primary_fixed"] = dark["primary_container"]
+    dark["primary_fixed_dim"] = dark["primary"]
+    dark["surface_tint"] = dark["primary"]
+    dark["source_color"] = dark["primary"]
+    dark["inverse_primary"] = T(hp, 0.45, 0.56)
+
+    dark["secondary"] = T(hs2, 0.337, 0.627)
+    dark["secondary_fixed"] = dark["secondary_fixed_dim"] = dark["secondary"]
+    dark["tertiary"] = T(ht, 0.427, 0.72)
+    dark["tertiary_fixed"] = dark["tertiary_fixed_dim"] = dark["tertiary"]
+
+    # A charcoal label rather than pure black keeps filled controls in the
+    # same material family as the background.
+    on_accent_dark = dark["background"]
+    dark["on_primary"] = dark["on_secondary"] = dark["on_tertiary"] = on_accent_dark
+    dark["on_primary_container"] = dark["on_secondary_container"] = dark["on_tertiary_container"] = dark["on_surface"]
+    dark["on_primary_fixed"] = dark["on_secondary_fixed"] = dark["on_tertiary_fixed"] = on_accent_dark
+    dark["on_primary_fixed_variant"] = dark["on_secondary_fixed_variant"] = dark["on_tertiary_fixed_variant"] = on_accent_dark
+
+    dark["error"] = T(he, 0.675, 0.698)
+    dark["on_error"] = dark["background"]
+    dark["error_container"] = T(he - 13, 0.117, 0.284)
+    dark["on_error_container"] = dark["on_surface"]
+    dark["scrim"] = dark["shadow"] = "#000000"
+
+    # ---- light mode ----
+    light["background"] = light["surface"] = T(hn, 0.133, 0.941)
+    light["surface_container"] = light["surface_bright"] = T(hn, 0.149, 0.908)
+    light["surface_container_high"] = light["surface_dim"] = T(hn, 0.143, 0.849)
+    light["surface_container_highest"] = light["secondary_container"] = T(hn, 0.143, 0.794)
+    light["tertiary_container"] = light["surface_container_highest"]
+    light["on_background"] = light["on_surface"] = light["on_surface_variant"] = dark["background"]
+    light["inverse_surface"] = T(hn, 0.16, 0.316)
+    light["inverse_on_surface"] = dark["on_background"]
+    light["outline"] = dark["secondary"]
+    light["outline_variant"] = T(hn, 0.14, 0.85)
+
+    light["primary"] = T(hp, 0.388, 0.475)
+    light["primary_container"] = T(hp, 0.582, 0.784)
+    light["primary_fixed"] = light["primary_container"]
+    light["primary_fixed_dim"] = dark["primary"]
+    light["surface_tint"] = light["primary"]
+    light["source_color"] = light["primary"]
+    light["inverse_primary"] = dark["primary"]
+
+    light["secondary"] = T(hs2, 0.244, 0.322)
+    light["secondary_fixed"] = light["secondary_fixed_dim"] = light["secondary"]
+    light["tertiary"] = T(ht, 0.244, 0.322)
+    light["tertiary_fixed"] = light["tertiary_fixed_dim"] = light["tertiary"]
+
+    on_accent_light = T(hp, 0.355, 0.939)
+    light["on_primary"] = light["on_secondary"] = light["on_tertiary"] = on_accent_light
+    light["on_primary_container"] = light["on_secondary_container"] = light["on_tertiary_container"] = light["on_surface"]
+    light["on_primary_fixed"] = light["on_secondary_fixed"] = light["on_tertiary_fixed"] = on_accent_light
+    light["on_primary_fixed_variant"] = light["on_secondary_fixed_variant"] = light["on_tertiary_fixed_variant"] = on_accent_light
+
+    light["error"] = T(he, 0.444, 0.424)
+    light["on_error"] = "#ffffff"
+    light["error_container"] = T(he, 0.85, 0.90)
+    light["on_error_container"] = T(he, 0.5, 0.20)
+    light["scrim"] = light["shadow"] = "#000000"
+
+    return dark, light
+
+
+def build_dank16(primary, secondary, hn):
+    hp = primary["h"]
+    ansi = {
+        # Everforest's soft red/green/yellow/purple family, plus the two hues
+        # actually extracted from the wallpaper for blue and aqua.
+        1: (359, 0.675, 0.698),
+        2: (83, 0.337, 0.627),
+        3: (40, 0.561, 0.678),
+        4: (hp, 0.306, 0.616),
+        5: (332, 0.427, 0.720),
+        6: (secondary["h"], 0.326, 0.633),
+    }
+    d16 = {}
+    d16["color0"] = hex_from_hsl(hn, 0.135, 0.204)
+    d16["color7"] = hex_from_hsl(hn - 16, 0.14, 0.78)
+    d16["color8"] = hex_from_hsl(hn - 92, 0.048, 0.494)
+    d16["color15"] = hex_from_hsl(hn - 16, 0.10, 0.88)
+    for n, (h, s, l) in ansi.items():
+        d16[f"color{n}"] = hex_from_hsl(h, s, l)
+        d16[f"color{n+8}"] = hex_from_hsl(h, min(0.78, s + 0.05), min(0.87, l + 0.10))
+    return d16
+
+
+SWATCH_ROLES = [
+    "background", "surface_container", "surface_bright", "outline", "on_background",
+    "primary", "primary_container", "secondary", "tertiary", "error",
+]
+
+
+def print_swatches(colors):
+    def cell(hexcode, label):
+        h = hexcode.lstrip("#")
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return f"\033[48;2;{r};{g};{b}m  \033[0m {hexcode} {label}"
+
+    for mode in ("dark", "light"):
+        print(f"-- {mode} --")
+        for role in SWATCH_ROLES:
+            print(cell(colors[mode][role], role))
+
+
+def build_result(pixels, algo):
+    if algo in WARMTH_VARIANTS:
+        primary, secondary, tertiary, _ = extract_seeds(pixels, "vivid")
+        primary, secondary, tertiary = apply_warmth(primary, secondary, tertiary, WARMTH_VARIANTS[algo])
+    else:
+        primary, secondary, tertiary, _ = extract_seeds(pixels, algo)
+    hn = (secondary["h"] + NEUTRAL_HUE_OFFSET) % 360
+    dark, light = build_palette(primary, secondary, tertiary)
+    dank16 = build_dank16(primary, secondary, hn)
+    return {
+        "meta": {
+            "algo": algo,
+            "primary_seed": {"h": round(primary["h"], 1), "s": round(primary["s"], 3), "l": round(primary["l"], 3), "pop": round(primary["population"], 3)},
+            "secondary_seed": {"h": round(secondary["h"], 1), "s": round(secondary["s"], 3), "l": round(secondary["l"], 3)},
+            "tertiary_seed": {"h": round(tertiary["h"], 1)},
+            "neutral_hue": round(hn, 1),
+        },
+        "dank16": {k: {"dark": v, "light": v, "default": v} for k, v in dank16.items()},
+        "colors": {"dark": dark, "light": light},
+    }
+
+
+ALL_ALGOS = list(ALGORITHMS) + list(WARMTH_VARIANTS)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(
+            f"usage: palette-gen <image> [--algo {'|'.join(ALL_ALGOS)}] "
+            "[--out path.json] [--swatch] [--compare]",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    image = Path(sys.argv[1])
+    out_path = None
+    if "--out" in sys.argv:
+        out_path = sys.argv[sys.argv.index("--out") + 1]
+    algo = "vivid"
+    if "--algo" in sys.argv:
+        algo = sys.argv[sys.argv.index("--algo") + 1]
+        if algo not in ALL_ALGOS:
+            print(f"unknown --algo {algo!r}, choices: {', '.join(ALL_ALGOS)}", file=sys.stderr)
+            sys.exit(1)
+    swatch = "--swatch" in sys.argv
+    compare = "--compare" in sys.argv
+
+    pixels = decode_image(image)
+
+    if compare:
+        for a in ALL_ALGOS:
+            result = build_result(pixels, a)
+            print(f"=== {a} === primary={result['colors']['dark']['primary']}  "
+                  f"secondary={result['colors']['dark']['secondary']}  "
+                  f"bg={result['colors']['dark']['background']}")
+            if swatch:
+                print_swatches(result["colors"])
+        return
+
+    result = build_result(pixels, algo)
+
+    if swatch:
+        print(json.dumps(result["meta"], indent=2))
+        print_swatches(result["colors"])
+        return
+
+    text = json.dumps(result, indent=2)
+    if out_path:
+        Path(out_path).write_text(text)
+        print(f"wrote {out_path}")
+    else:
+        print(text)
+
+
+if __name__ == "__main__":
+    main()
